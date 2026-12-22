@@ -166,11 +166,11 @@ Download the `.deb` (Debian, Ubuntu 24.04 and later, Mint…) or the `.tar.gz` f
 distributions.
 
 ```bash
-sudo apt install ./bergamote_0.1.0_amd64.deb     # Debian and Ubuntu
+sudo apt install ./bergamote_0.2.0_amd64.deb     # Debian and Ubuntu
 ```
 
 ```bash
-tar xzf bergamote-0.1.0-linux-x86_64.tar.gz && bergamote-0.1.0-linux-x86_64/install.sh   # elsewhere, into ~/.local
+tar xzf bergamote-0.2.0-linux-x86_64.tar.gz && bergamote-0.2.0-linux-x86_64/install.sh   # elsewhere, into ~/.local
 ```
 
 Launch **Bergamote** from your applications menu: its settings open, and its icon appears in the
@@ -190,7 +190,7 @@ Once a day, Bergamote asks GitHub for the number of its latest version. When the
 suits your installation in your browser, and you install it over the current version (on the Mac,
 quit Bergamote first). **Check now** and the switch for the daily check are in Settings.
 
-Version 0.1.0 does not check for updates: install the next one by hand.
+The check came with version 0.2.0: from 0.1.0, install the latest version by hand once.
 
 ### From source
 
