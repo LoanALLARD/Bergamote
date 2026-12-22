@@ -18,6 +18,7 @@ internal sealed class WheelController : IDisposable
     private readonly AppSettings settings;
     private readonly WheelDetector detector = new();
     private readonly WheelWindow window = new();
+    private ResizeWindow? editor;
     private readonly DispatcherTimer timer;
     private long dragGeneration;
     private bool wasMouseDown;
@@ -119,7 +120,7 @@ internal sealed class WheelController : IDisposable
 
     // MARK: Action
 
-    private async void Run(FileAction action, IReadOnlyList<string> files)
+    private async void Run(FileAction action, FileChoice? choice, IReadOnlyList<string> files)
     {
         if (window.State != WheelState.Ready || files.Count == 0) return;
         var inputs = files.Select(FileActionCatalog.InputForPath).ToList();
@@ -128,28 +129,92 @@ internal sealed class WheelController : IDisposable
             Finish(WheelState.Failed, AppLanguage.Text("error.not_applicable", ("title", action.Title)));
             return;
         }
+        // « Redimensionner » n'a pas de réglage tout fait : le camembert laisse la place à un écran
+        // où l'on recadre et choisit la taille.
+        if (action.Operation == FileOperation.Resize)
+        {
+            OpenEditor(action, files);
+            return;
+        }
         window.ShowStatus(WheelState.Working, action.Title);
+        var (created, message) = await Convert(action, files, choice, edit: null, detail: choice?.Id);
+        Finish(created ? WheelState.Done : WheelState.Failed, message);
+    }
+
+    /// <summary>
+    /// Exécute l'action hors du fil de l'interface et renvoie le message à afficher ; rien ne
+    /// s'ouvre : le résultat apparaît simplement à côté de l'original.
+    /// </summary>
+    private static async Task<(bool Created, string Message)> Convert(
+        FileAction action, IReadOnlyList<string> files, FileChoice? choice, ImageEdit? edit, string? detail)
+    {
+        DebugLog.Write($"action: {action.Id}{(detail is null ? "" : $" [{detail}]")}");
         try
         {
-            // Conversion hors du fil de l'interface ; rien ne s'ouvre : le résultat apparaît
-            // simplement à côté de l'original.
-            var produced = await StaTask.Run(() => new WindowsFileConverter().Perform(action, files));
-            Finish(WheelState.Done, WheelTexts.Created(produced.Count));
+            var produced = await StaTask.Run(() => new WindowsFileConverter().Perform(action, files, choice, edit));
+            return (true, WheelTexts.Created(produced.Count));
+        }
+        catch (Exception error)
+        {
+            ErrorLog.Write(error);
+            return (false, error is ConversionException ? error.Message : AppLanguage.Text("error.failed", ("reason", error.Message)));
+        }
+    }
+
+    /// <summary>Ouvre l'écran « Redimensionner » sur ces images, avec l'aperçu de la première.</summary>
+    private async void OpenEditor(FileAction action, IReadOnlyList<string> files)
+    {
+        window.ShowStatus(WheelState.Working, action.Title);
+        System.Windows.Media.Imaging.BitmapSource preview;
+        int width, height;
+        try
+        {
+            (preview, width, height) = await StaTask.Run(() =>
+            {
+                var image = ImageCodec.Load(files[0]);
+                return (ImageCodec.Resize(image, 1600), image.PixelWidth, image.PixelHeight);
+            });
         }
         catch (Exception error)
         {
             ErrorLog.Write(error);
             Finish(WheelState.Failed, error is ConversionException ? error.Message : AppLanguage.Text("error.failed", ("reason", error.Message)));
+            return;
         }
+        DebugLog.Write($"editor: {action.Id} for {files.Count} file(s)");
+        Hide();
+        editor?.Close();
+        var opened = new ResizeWindow(files, preview, width, height, async (edit, plan) =>
+        {
+            var result = await Convert(action, files, choice: null, edit, detail: $"{plan.Width}x{plan.Height}");
+            Record(result.Message);
+            return result;
+        });
+        opened.Closed += (_, _) =>
+        {
+            if (editor == opened) editor = null;
+        };
+        editor = opened;
+        opened.Show();
+        // Le dépôt vient d'une autre application : la fenêtre doit passer devant elle.
+        opened.Topmost = true;
+        opened.Activate();
+        opened.Topmost = false;
+    }
+
+    /// <summary>Garde le résultat pour le menu de l'icône.</summary>
+    private void Record(string message)
+    {
+        DebugLog.Write($"result: {message}");
+        LastResult = message;
+        ResultChanged?.Invoke(message);
     }
 
     /// <summary>Affiche le résultat au centre du camembert, le garde pour le menu, puis referme.</summary>
     private async void Finish(WheelState state, string message)
     {
-        DebugLog.Write($"result: {message}");
+        Record(message);
         window.ShowStatus(state, message);
-        LastResult = message;
-        ResultChanged?.Invoke(message);
         await Task.Delay(1200);
         Hide();
     }
@@ -157,6 +222,7 @@ internal sealed class WheelController : IDisposable
     public void Dispose()
     {
         timer.Stop();
+        editor?.Close();
         window.Close();
         detector.Dispose();
     }

@@ -1,11 +1,12 @@
 //! La fenêtre de réglages : touches des deux camemberts, clic sonore, lancement à l'ouverture de
-//! session, langue. Elle s'ouvre au premier lancement, depuis l'icône, ou en relançant l'app.
+//! session, langue, mises à jour. Elle s'ouvre au premier lancement, depuis l'icône, ou en relançant l'app.
 
 use std::rc::Rc;
 
 use bergamote_core::detector::{COMMAND, CONTROL, OPTION, SHIFT};
 use bergamote_core::i18n::{self, Language};
 use bergamote_linux::autostart;
+use bergamote_linux::updates::{Status, Updates};
 use gtk::prelude::*;
 use gtk::glib;
 
@@ -19,6 +20,29 @@ const LANGUAGES: [&str; 3] = ["system", "fr", "en"];
 
 pub fn key_name(language: Language, key: u32) -> &'static str {
     KEYS.iter().find(|(bits, _)| *bits == key).map_or("?", |(_, name)| i18n::tr(language, name))
+}
+
+/// Version en place et ce qu'on peut faire : vérifier, ou télécharger la version proposée.
+pub struct UpdateRow {
+    status: gtk::Label,
+    button: gtk::Button,
+    help: gtk::Label,
+}
+
+impl UpdateRow {
+    pub fn refresh(&self, updates: &Updates, language: Language) {
+        self.status.set_text(&updates.status_text(language));
+        self.button.set_sensitive(updates.status() != Status::Checking);
+        if let Some(release) = updates.available() {
+            self.button.set_label(&i18n::format(language, "update.action", &[("version", &release.version)]));
+            self.button.add_css_class("suggested-action");
+            self.help.set_text(i18n::tr(language, "update.help"));
+        } else {
+            self.button.set_label(i18n::tr(language, "settings.update_now"));
+            self.button.remove_css_class("suggested-action");
+            self.help.set_text(i18n::tr(language, "settings.update_help"));
+        }
+    }
 }
 
 pub fn build(app: &Rc<App>) -> gtk::Window {
@@ -138,6 +162,40 @@ pub fn build(app: &Rc<App>) -> gtk::Window {
     language_row.append(&language_title);
     language_row.append(&languages);
     column.append(&language_row);
+
+    let check_updates = gtk::CheckButton::with_label(tr("settings.update"));
+    check_updates.set_active(settings.check_updates);
+    check_updates.connect_toggled(glib::clone!(
+        #[weak]
+        app,
+        move |button| {
+            app.change_settings(|settings| settings.check_updates = button.is_active());
+            app.check_updates(false);
+        }
+    ));
+    column.append(&check_updates);
+    let update_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let row = UpdateRow { status: gtk::Label::new(None), button: gtk::Button::new(), help: note("", "dim-label") };
+    row.status.set_xalign(0.0);
+    row.status.set_hexpand(true);
+    row.button.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            let offered = app.updates.borrow().available().is_some();
+            if offered {
+                app.open_update();
+            } else {
+                app.check_updates(true);
+            }
+        }
+    ));
+    update_line.append(&row.status);
+    update_line.append(&row.button);
+    column.append(&update_line);
+    column.append(&row.help);
+    row.refresh(&app.updates.borrow(), language);
+    *app.update_row.borrow_mut() = Some(row);
 
     let source = tr("source.files");
     column.append(&note(&i18n::format(language, "settings.gesture_help", &[("source", source)]), "dim-label"));

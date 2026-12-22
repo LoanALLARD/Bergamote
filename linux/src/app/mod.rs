@@ -5,9 +5,11 @@
 //! du seuil ; la décision est prise par le cœur partagé (`Detector`).
 
 mod icons;
+mod resize_window;
 mod settings_window;
 mod sound;
 mod tray;
+mod update_source;
 mod wheel;
 mod x11;
 
@@ -17,15 +19,19 @@ use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
-use bergamote_core::catalog::{self, Action};
+use bergamote_core::catalog::{self, Action, Choice, Operation};
 use bergamote_core::detector::{Decision, Detector, Sample, WheelKind};
 use bergamote_core::i18n::{self, Language};
+use bergamote_core::sizing::{Edit, Plan};
 use bergamote_core::summary;
 use bergamote_linux::convert::{self, Converter, Tesseract};
 use bergamote_linux::settings::{self, Settings};
+use bergamote_linux::updates::{self, Updates};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use resize_window::{Preview, ResizeWindow};
+use settings_window::UpdateRow;
 use sound::Sound;
 use tray::{Tray, TrayContent, TrayEvent};
 use wheel::{Event, State, Wheel};
@@ -35,8 +41,17 @@ const APP_ID: &str = "io.github.loanallard.Bergamote";
 /// Déplacement, en pixels, à partir duquel un appui devient un glisser (le seuil de GTK).
 const DRAG_THRESHOLD: i32 = 8;
 
-/// Résultat d'une conversion menée sur un autre fil.
-type Outcome = Result<usize, String>;
+/// Ce qu'un autre fil renvoie à l'interface.
+enum Outcome {
+    /// Conversion lancée depuis le camembert : nombre de fichiers créés, ou message d'erreur.
+    Wheel(Result<usize, String>),
+    /// L'aperçu de la première image est prêt : l'écran « Redimensionner » peut s'ouvrir.
+    Preview(Box<(Action, Vec<PathBuf>)>, Result<Preview, String>),
+    /// Conversion lancée depuis l'écran « Redimensionner ».
+    Editor(Result<usize, String>),
+    /// La réponse de GitHub sur la dernière version, ou `None` s'il ne répond pas.
+    Update(Option<String>),
+}
 
 pub struct App {
     application: gtk::Application,
@@ -54,6 +69,10 @@ pub struct App {
     tray: RefCell<Option<Tray>>,
     tray_events: (Sender<TrayEvent>, Receiver<TrayEvent>),
     settings_window: RefCell<Option<gtk::Window>>,
+    updates: RefCell<Updates>,
+    /// La ligne « mises à jour » de la fenêtre de réglages.
+    update_row: RefCell<Option<UpdateRow>>,
+    editor: RefCell<Option<Rc<ResizeWindow>>>,
     last_result: RefCell<Option<String>>,
 }
 
@@ -116,6 +135,8 @@ impl App {
             gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
 
+        let package = std::env::current_exe().map_or(bergamote_core::update::Package::LinuxArchive, |executable| updates::package(&executable));
+        let updates = Updates::new(env!("CARGO_PKG_VERSION"), package, &settings);
         let app = Rc::new(Self {
             application: application.clone(),
             settings: RefCell::new(settings),
@@ -131,6 +152,9 @@ impl App {
             tray: RefCell::new(None),
             tray_events: channel(),
             settings_window: RefCell::new(None),
+            updates: RefCell::new(updates),
+            update_row: RefCell::new(None),
+            editor: RefCell::new(None),
             last_result: RefCell::new(None),
         });
         app.apply_bindings();
@@ -146,7 +170,10 @@ impl App {
                         app.sound.tick();
                     }
                 }
-                Event::Dropped(action, files) => app.run_action(action, files),
+                Event::Dropped(dropped, files) => {
+                    let (action, choice) = *dropped;
+                    app.run_action(action, choice, files);
+                }
             }
         ));
         glib::timeout_add_local(
@@ -158,6 +185,22 @@ impl App {
                 glib::ControlFlow::Break,
                 move || {
                     app.tick();
+                    glib::ControlFlow::Continue
+                }
+            ),
+        );
+        // Mises à jour : au lancement, puis d'heure en heure. La requête elle-même ne part qu'une
+        // fois par jour, ou à l'heure suivante si le réseau manquait.
+        app.check_updates(false);
+        glib::timeout_add_seconds_local(
+            3600,
+            glib::clone!(
+                #[weak]
+                app,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move || {
+                    app.check_updates(false);
                     glib::ControlFlow::Continue
                 }
             ),
@@ -230,7 +273,9 @@ impl App {
         let language = self.language();
         let settings = self.settings.borrow();
         let hint = |key, modifier| format!("    {}", i18n::format(language, key, &[("key", settings_window::key_name(language, modifier))]));
+        let updates = self.updates.borrow();
         TrayContent {
+            update: updates.available().map(|release| i18n::format(language, "update.action", &[("version", &release.version)])),
             enabled: settings.enabled,
             enable: i18n::tr(language, "settings.enable").to_owned(),
             hint: i18n::tr(language, "menu.tap_hint").to_owned(),
@@ -248,6 +293,40 @@ impl App {
         }
     }
 
+    // MARK: Mises à jour
+
+    /// Demande la dernière version à GitHub, hors du fil de l'interface. `asked` : l'utilisateur
+    /// l'a demandé ; sinon une fois par jour au plus, et seulement si le réglage est actif.
+    fn check_updates(&self, asked: bool) {
+        if !self.updates.borrow_mut().begin(asked, now(), &self.settings.borrow()) {
+            return;
+        }
+        self.refresh_updates();
+        let sender = self.outcomes.0.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(Outcome::Update(update_source::fetch()));
+        });
+    }
+
+    /// Ouvre le téléchargement de la version proposée dans le navigateur.
+    fn open_update(&self) {
+        let Some(url) = self.updates.borrow().available().map(|release| release.url.clone()) else { return };
+        debug(&format!("mise à jour : ouverture de {url}"));
+        if let Err(error) = gio::AppInfo::launch_default_for_uri(&url, None::<&gio::AppLaunchContext>) {
+            eprintln!("Bergamote : {error}");
+        }
+    }
+
+    fn refresh_updates(&self) {
+        let updates = self.updates.borrow();
+        debug(&format!("mise à jour : {:?} ; proposée : {}", updates.status(), updates.available().map_or("aucune", |release| release.version.as_str())));
+        if let Some(row) = self.update_row.borrow().as_ref() {
+            row.refresh(&updates, self.language());
+        }
+        drop(updates);
+        self.refresh_tray();
+    }
+
     // MARK: Geste
 
     fn tick(self: &Rc<Self>) {
@@ -255,13 +334,37 @@ impl App {
             match event {
                 TrayEvent::ToggleEnabled => self.change_settings(|settings| settings.enabled = !settings.enabled),
                 TrayEvent::OpenSettings => self.open_settings(),
+                TrayEvent::Update => self.open_update(),
                 TrayEvent::Quit => self.application.quit(),
             }
         }
         while let Ok(outcome) = self.outcomes.1.try_recv() {
             match outcome {
-                Ok(count) => self.finish(State::Done, summary::created(count, self.language())),
-                Err(message) => self.finish(State::Failed, message),
+                Outcome::Wheel(Ok(count)) => self.finish(State::Done, summary::created(count, self.language())),
+                Outcome::Wheel(Err(message)) | Outcome::Preview(_, Err(message)) => self.finish(State::Failed, message),
+                Outcome::Preview(dropped, Ok(preview)) => {
+                    let (action, files) = *dropped;
+                    self.open_editor(action, files, preview);
+                }
+                Outcome::Update(answer) => {
+                    let mut settings = self.settings.borrow_mut();
+                    if self.updates.borrow_mut().finish(answer.as_deref(), now(), &mut settings) {
+                        let _ = settings.save(&self.settings_path);
+                    }
+                    drop(settings);
+                    self.refresh_updates();
+                }
+                Outcome::Editor(result) => {
+                    let (created, message) = match result {
+                        Ok(count) => (true, summary::created(count, self.language())),
+                        Err(message) => (false, message),
+                    };
+                    self.record(&message);
+                    let editor = self.editor.borrow().clone();
+                    if let Some(editor) = editor {
+                        editor.finished(created, &message);
+                    }
+                }
             }
         }
         if !self.settings.borrow().enabled {
@@ -342,39 +445,91 @@ impl App {
 
     // MARK: Action
 
-    fn run_action(self: &Rc<Self>, action: Action, files: Vec<PathBuf>) {
+    fn run_action(self: &Rc<Self>, action: Action, choice: Option<Choice>, files: Vec<PathBuf>) {
         if self.wheel.state() != State::Ready || files.is_empty() {
             return;
         }
         let language = self.language();
-        debug(&format!("action : {} sur {} fichier(s)", action.id, files.len()));
         let inputs: Vec<catalog::Input> = files.iter().map(|file| catalog::input_for_extension(&convert::extension(file))).collect();
         if !catalog::actions(self.wheel.kind(), &inputs, &self.abilities(), language).iter().any(|a| a.operation == action.operation) {
             self.finish(State::Failed, i18n::format(language, "error.not_applicable", &[("title", &action.title)]));
             return;
         }
         self.wheel.show_status(State::Working, &action.title);
-        // Conversion hors du fil de l'interface ; rien ne s'ouvre : le résultat apparaît
-        // simplement à côté de l'original.
-        let converter = Converter { language, tesseract: self.tesseract.clone(), ..Converter::default() };
+        // « Redimensionner » n'a pas de réglage tout fait : le camembert laisse la place à un
+        // écran où l'on recadre et choisit la taille. L'aperçu se prépare hors du fil de l'interface.
+        if action.operation == Operation::Resize {
+            let converter = self.converter();
+            let sender = self.outcomes.0.clone();
+            std::thread::spawn(move || {
+                let preview = converter.preview(&files[0], 1600).map(|(pixels, width, height)| Preview { pixels, width, height }).map_err(|error| error.to_string());
+                let _ = sender.send(Outcome::Preview(Box::new((action, files)), preview));
+            });
+            return;
+        }
+        let chosen = choice.as_ref().map(|c| c.id.clone());
+        self.convert(action, choice, None, chosen, files, Outcome::Wheel);
+    }
+
+    fn converter(&self) -> Converter {
+        Converter { language: self.language(), tesseract: self.tesseract.clone(), ..Converter::default() }
+    }
+
+    /// Exécute l'action hors du fil de l'interface ; rien ne s'ouvre : le résultat apparaît
+    /// simplement à côté de l'original. `detail` précise l'action dans le journal.
+    fn convert(&self, action: Action, choice: Option<Choice>, edit: Option<Edit>, detail: Option<String>, files: Vec<PathBuf>, outcome: fn(Result<usize, String>) -> Outcome) {
+        let language = self.language();
+        let detail = detail.map(|detail| format!(" [{detail}]")).unwrap_or_default();
+        debug(&format!("action : {}{detail} sur {} fichier(s)", action.id, files.len()));
+        let converter = self.converter();
         let sender = self.outcomes.0.clone();
         std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(|| converter.perform(&action, &files));
-            let outcome = match result {
+            let result = std::panic::catch_unwind(|| converter.perform_with(&action, choice.as_ref(), edit.as_ref(), &files));
+            let result = match result {
                 Ok(Ok(produced)) => Ok(produced.len()),
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(_) => Err(i18n::format(language, "error.failed", &[("reason", &action.title)])),
             };
-            let _ = sender.send(outcome);
+            let _ = sender.send(outcome(result));
         });
+    }
+
+    /// Ouvre l'écran « Redimensionner » sur ces images, avec l'aperçu de la première.
+    fn open_editor(self: &Rc<Self>, action: Action, files: Vec<PathBuf>, preview: Preview) {
+        debug(&format!("éditeur : {} pour {} fichier(s)", action.id, files.len()));
+        self.hide_wheel();
+        let previous = self.editor.borrow_mut().take();
+        if let Some(previous) = previous {
+            previous.close();
+        }
+        let editor = ResizeWindow::open(
+            &self.application,
+            self.language(),
+            &files.clone(),
+            preview,
+            glib::clone!(
+                #[weak(rename_to = app)]
+                self,
+                move |edit: Edit, plan: Plan| {
+                    let size = format!("{}x{}", plan.width, plan.height);
+                    app.convert(action.clone(), None, Some(edit), Some(size), files.clone(), Outcome::Editor);
+                }
+            ),
+        );
+        *self.editor.borrow_mut() = Some(editor);
+    }
+
+    /// Garde le résultat pour le menu de l'icône.
+    fn record(&self, message: &str) {
+        debug(&format!("résultat : {message}"));
+        *self.last_result.borrow_mut() = Some(message.to_owned());
+        self.refresh_tray();
     }
 
     /// Affiche le résultat au centre du camembert, le garde pour le menu, puis referme.
     fn finish(self: &Rc<Self>, state: State, message: String) {
-        debug(&format!("résultat : {message}"));
+        self.record(&message);
         self.wheel.show_status(state, &message);
-        *self.last_result.borrow_mut() = Some(message);
-        self.refresh_tray();
         glib::timeout_add_local_once(
             Duration::from_millis(1200),
             glib::clone!(
@@ -384,6 +539,11 @@ impl App {
             ),
         );
     }
+}
+
+/// Secondes depuis 1970.
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 /// Journal de diagnostic sur la sortie d'erreur, avec `BERGAMOTE_DEBUG=1`.

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use bergamote_core::detector::{WheelKind, CONTROL, SHIFT};
+use bergamote_core::update::Release;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,11 +16,26 @@ pub struct Settings {
     pub sound: bool,
     /// `system`, `fr` ou `en`.
     pub language: String,
+    /// Vérifier les mises à jour une fois par jour.
+    pub check_updates: bool,
+    /// Dernière réponse reçue, en secondes depuis 1970 ; 0 si aucune.
+    pub last_update_check: i64,
+    /// La version à proposer, jusqu'à ce qu'elle soit installée.
+    pub offered_update: Option<Release>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { enabled: true, conversion_key: SHIFT, tools_key: CONTROL, sound: true, language: "system".to_owned() }
+        Self {
+            enabled: true,
+            conversion_key: SHIFT,
+            tools_key: CONTROL,
+            sound: true,
+            language: "system".to_owned(),
+            check_updates: true,
+            last_update_check: 0,
+            offered_update: None,
+        }
     }
 }
 

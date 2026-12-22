@@ -61,13 +61,176 @@ public class GestureTests
         Assert.Null(WheelGeometry.SliceAt(0, 300, 4, 60, 160));   // hors du disque
         Assert.Equal(Math.PI / 2, WheelGeometry.CenterAngle(1, 4), 6);
     }
+
+    [Fact]
+    public void ASliceCanOpenARingOfChoices()
+    {
+        static WheelHit Hit(double x, double y, int? expanded, int options) => WheelGeometry.Hit(x, y, 4, 60, 160, 220, expanded, options);
+        Assert.Equal(new WheelHit(0, null), Hit(0, 100, null, 0));
+        Assert.Equal(new WheelHit(null, null), Hit(0, 190, null, 0));      // pas de sous-anneau ouvert
+        Assert.Equal(new WheelHit(0, 1), Hit(0, 190, 0, 3));               // le choix du milieu
+        Assert.Equal(new WheelHit(0, 0), Hit(-95, 165, 0, 3));
+        Assert.Equal(new WheelHit(null, null), Hit(190, 0, 0, 3));         // hors de l'arc des choix
+        Assert.Equal(new WheelHit(1, null), Hit(100, 0, 0, 3));            // une autre part
+        Assert.Equal(Math.PI / 6, WheelGeometry.OptionWidth(8, 5), 6);
+        Assert.Equal(Math.PI / 2, WheelGeometry.OptionCenterAngle(1, 4, 1, 3), 6);
+    }
+
+    [Fact]
+    public void TheResizeScreenIsComputedByTheCore()
+    {
+        Assert.Equal([new ImageRatio(1, 1), new ImageRatio(4, 3), new ImageRatio(3, 2), new ImageRatio(16, 9)], ImageEdit.Ratios);
+        Assert.Equal("16:9", ImageEdit.Ratios[3].ToString());
+        var square = ImageEdit.RatioFrame(4000, 3000, new ImageRatio(1, 1));
+        Assert.Equal(new ImageFrame(0.125, 0, 0.75, 1), square);
+        Assert.Equal(ImageFrame.Full, ImageEdit.RatioFrame(4000, 3000, null));
+
+        Assert.Equal(FrameHandle.Move, ImageEdit.HandleAt(square, 0.5, 0.5, 0.02, 0.02));
+        Assert.Equal(FrameHandle.BottomRight, ImageEdit.HandleAt(square, 0.875, 1, 0.02, 0.02));
+        Assert.Equal(FrameHandle.Left, ImageEdit.HandleAt(square, 0.13, 0.5, 0.02, 0.02));
+        Assert.Null(ImageEdit.HandleAt(square, 0.05, 0.5, 0.02, 0.02));
+
+        // Le coin en bas à droite tiré vers le haut : le carré rétrécit depuis son coin opposé.
+        Assert.Equal(new ImageFrame(0.125, 0, 0.375, 0.5), ImageEdit.Drag(4000, 3000, square, FrameHandle.BottomRight, 0, -0.5, new ImageRatio(1, 1)));
+        // Cadre libre : un bord seul, arrêté au bord de l'image.
+        Assert.Equal(new ImageFrame(0, 0, 0.875, 1), ImageEdit.Drag(4000, 3000, square, FrameHandle.Left, -1, 0, null));
+
+        var plan = new ImageEdit(square, new ImageRatio(1, 1), EditSide.Height, 1000).Plan(4000, 3000);
+        Assert.Equal(new EditPlan(500, 0, 3000, 3000, 1000, 1000, true), plan);
+        Assert.Equal(" (1000x1000)", plan.Suffix);
+        // Les mêmes réglages sur une photo en hauteur : toujours un carré.
+        Assert.Equal(new EditPlan(0, 500, 3000, 3000, 1000, 1000, true), new ImageEdit(square, new ImageRatio(1, 1), EditSide.Height, 1000).Plan(3000, 4000));
+        // Rien de changé, ou une taille plus grande que l'image : rien à créer (on n'agrandit jamais).
+        Assert.False(ImageEdit.None.Plan(4000, 3000).Changes);
+        Assert.Equal(new EditPlan(0, 0, 4000, 3000, 4000, 3000, false), (ImageEdit.None with { Value = 9000 }).Plan(4000, 3000));
+    }
+
+    [Fact]
+    public void TheResizeScreenKeepsItsSettings()
+    {
+        var session = new ResizeSession(4000, 2500);
+        Assert.Equal(ImageEdit.None, session.Edit);
+        Assert.False(session.Plan.Changes);
+
+        session.SelectRatio(new ImageRatio(1, 1));
+        Assert.Equal((750, 0, 2500, 2500), (session.Plan.X, session.Plan.Y, session.Plan.CropWidth, session.Plan.CropHeight));
+        session.Drag(FrameHandle.BottomRight, -0.2, 0, session.Edit.Frame);
+        session.Drag(FrameHandle.Move, -0.1, 0.1, session.Edit.Frame);
+        Assert.Equal((350, 250, 1700, 1700), (session.Plan.X, session.Plan.Y, session.Plan.CropWidth, session.Plan.CropHeight));
+
+        // La largeur saisie : la hauteur suit ; trop grande, elle revient à celle du cadre.
+        session.SetSize(EditSide.Width, 1080);
+        Assert.Equal((1080, 1080, " (1080x1080)"), (session.Plan.Width, session.Plan.Height, session.Plan.Suffix));
+        session.SetSize(EditSide.Width, 5000);
+        Assert.Equal((1700, 1700), (session.Plan.Width, session.Plan.Height));
+
+        // Cadre libre : il reste où il est, et se tire bord par bord.
+        session.SelectRatio(null);
+        session.Drag(FrameHandle.Right, 1, 0, session.Edit.Frame);
+        session.SetSize(EditSide.Height, 850);
+        Assert.Equal((350, 250, 3650, 1700, 1825, 850), (session.Plan.X, session.Plan.Y, session.Plan.CropWidth, session.Plan.CropHeight, session.Plan.Width, session.Plan.Height));
+
+        session.Reset();
+        Assert.Equal(ImageEdit.None, session.Edit);
+    }
+}
+
+/// <summary>La vérification des mises à jour, avec des réponses préparées : rien ne part sur le réseau.</summary>
+public class UpdateTests
+{
+    private const string Page = "https://github.com/LoanALLARD/Bergamote/releases/";
+
+    private sealed class Memory : IUpdateMemory
+    {
+        public bool CheckUpdates { get; set; } = true;
+        public long LastUpdateCheck { get; set; }
+        public AppUpdate? OfferedUpdate { get; set; }
+        public void Remember() => Saved++;
+        public int Saved { get; private set; }
+    }
+
+    private static string Answer(string version, string address = Page) =>
+        $$"""{"tag_name":"v{{version}}","assets":[{"name":"Bergamote-{{version}}-windows-x64-setup.exe","browser_download_url":"{{address}}download/v{{version}}/Bergamote-{{version}}-windows-x64-setup.exe"}]}""";
+
+    [Fact]
+    public async Task ANewerVersionIsOfferedUntilItIsInstalled()
+    {
+        var memory = new Memory();
+        var checker = new UpdateChecker(memory, "0.1.0", "windows-setup", () => Task.FromResult<string?>(Answer("0.2.0")));
+        var changes = 0;
+        checker.Changed += () => changes++;
+        Assert.Null(checker.Available);
+        await checker.CheckIfDue(DateTimeOffset.UnixEpoch.AddYears(60));
+        Assert.Equal(new AppUpdate("0.2.0", Page + "download/v0.2.0/Bergamote-0.2.0-windows-x64-setup.exe"), checker.Available);
+        Assert.Equal((2, 1), (changes, memory.Saved));
+
+        // La version portable n'a pas de fichier dans cette réponse : la page de la dernière version.
+        Assert.Equal(Page + "latest", AppUpdate.Read(Answer("0.2.0"), "windows-portable")!.Url);
+
+        // Relancée, l'app la propose toujours ; une fois installée, plus rien.
+        Assert.NotNull(new UpdateChecker(memory, "0.1.0", "windows-setup", () => Task.FromResult<string?>(null)).Available);
+        Assert.Null(new UpdateChecker(memory, "0.2.0", "windows-setup", () => Task.FromResult<string?>(null)).Available);
+    }
+
+    [Fact]
+    public async Task OneRequestADayAndNoneWhenTurnedOff()
+    {
+        var (memory, requests) = (new Memory(), 0);
+        var checker = new UpdateChecker(memory, "0.1.0", "windows-setup", () =>
+        {
+            requests++;
+            return Task.FromResult<string?>(Answer("0.1.0"));
+        });
+        var start = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        await checker.CheckIfDue(start);
+        await checker.CheckIfDue(start.AddHours(23));
+        Assert.Equal((1, UpdateStatus.UpToDate), (requests, checker.Status));
+        Assert.Null(checker.Available);
+        await checker.CheckIfDue(start.AddHours(25));
+        Assert.Equal(2, requests);
+
+        memory.CheckUpdates = false;
+        await checker.CheckIfDue(start.AddHours(100));
+        Assert.Equal(2, requests);
+        // « Vérifier », dans les réglages, marche quand même.
+        await checker.Check(start.AddHours(100));
+        Assert.Equal(3, requests);
+    }
+
+    [Fact]
+    public async Task AFailureIsQuietUnlessAsked()
+    {
+        var (memory, requests) = (new Memory(), 0);
+        var checker = new UpdateChecker(memory, "0.1.0", "windows-setup", () =>
+        {
+            requests++;
+            return Task.FromResult<string?>(null);
+        });
+        await checker.CheckIfDue(DateTimeOffset.Now);
+        Assert.Equal(UpdateStatus.Idle, checker.Status);
+        // Sans réponse, la vérification du jour reste à faire.
+        await checker.CheckIfDue(DateTimeOffset.Now);
+        Assert.Equal((2, 0L), (requests, memory.LastUpdateCheck));
+        await checker.Check(DateTimeOffset.Now);
+        Assert.Equal(UpdateStatus.Failed, checker.Status);
+    }
+
+    [Fact]
+    public void AnAddressFromElsewhereIsNeverOffered()
+    {
+        Assert.Equal(Page + "latest", AppUpdate.Read(Answer("9.0.0", "https://example.com/"), "windows-setup")!.Url);
+        var memory = new Memory { OfferedUpdate = new AppUpdate("9.0.0", "https://example.com/setup.exe") };
+        Assert.Null(new UpdateChecker(memory, "0.1.0", "windows-setup", () => Task.FromResult<string?>(null)).Available);
+        Assert.Null(AppUpdate.Read("{", "windows-setup"));
+        Assert.StartsWith("https://api.github.com/", AppUpdate.Endpoint);
+    }
 }
 
 public class CatalogTests
 {
     private static readonly PlatformAbilities Windows = new(
         ["png", "jpeg", "tiff", "gif", "bmp"],
-        ["convert_images", "render_pages", "extract_text", "ocr", "compress", "strip_metadata", "merge_pdf"]);
+        ["convert_images", "render_pages", "extract_text", "ocr", "compress", "resize", "strip_metadata", "merge_pdf"]);
 
     private static FileInput Image(string format) => new(FileCategory.Image, format);
 
@@ -86,9 +249,24 @@ public class CatalogTests
     public void ToolsWheelHidesWhatWindowsCannotDo()
     {
         var images = FileActionCatalog.Actions(WheelKind.Tools, [Image("png"), Image("png")], Windows);
-        Assert.Equal(["Compresser", "Anonymiser", "Fusionner", "Texte"], images.Select(a => a.Title));
+        Assert.Equal(["Compresser", "Redimensionner", "Anonymiser", "Fusionner", "Texte"], images.Select(a => a.Title));
         var pdf = FileActionCatalog.Actions(WheelKind.Tools, [new FileInput(FileCategory.Pdf, "pdf")], Windows);
         Assert.Equal(["Anonymiser", "Texte"], pdf.Select(a => a.Title));
+    }
+
+    [Fact]
+    public void SomeSlicesOfferChoices()
+    {
+        var tools = FileActionCatalog.Actions(WheelKind.Tools, [Image("jpeg")], Windows);
+        var compress = tools.Single(a => a.Operation == FileOperation.Compress);
+        Assert.Equal(["light", "medium", "strong"], compress.Options!.Select(o => o.Id));
+        Assert.Equal(("medium", 60, 2560), (compress.Choice(null)!.Id, compress.Choice(null)!.Quality, compress.Choice(null)!.MaxSide));
+        Assert.Equal(" (compressé)", compress.Choice(2)!.Suffix);
+        Assert.Null(compress.Choice(9));
+        // « Redimensionner » n'a pas de choix tout faits : la part ouvre un écran.
+        Assert.Null(tools.Single(a => a.Operation == FileOperation.Resize).Choice(null));
+        // Une part sans choix n'a pas de sous-anneau.
+        Assert.Null(tools.Single(a => a.Operation == FileOperation.StripMetadata).Choice(null));
     }
 
     [Fact]
@@ -128,7 +306,7 @@ public class TextAndFileTests
     [Fact]
     public void CentreTexts()
     {
-        Assert.Equal("Rien à gagner : fichiers déjà optimisés", WheelTexts.Created(0));
+        Assert.Equal("Rien à faire : les fichiers conviennent déjà", WheelTexts.Created(0));
         Assert.Equal("1 fichier créé à côté de l'original", WheelTexts.Created(1));
         Assert.Equal("3 fichiers créés à côté des originaux", WheelTexts.Created(3));
         Assert.Equal("3 PNG · 39,7 Mo", WheelTexts.Files(["a.png", "b.PNG", "c.png"], 39_700_000));

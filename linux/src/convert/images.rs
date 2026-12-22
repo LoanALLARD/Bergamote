@@ -34,6 +34,11 @@ pub fn fit(image: DynamicImage, max_pixel_size: u32) -> DynamicImage {
     image.resize(max_pixel_size, max_pixel_size, FilterType::Lanczos3)
 }
 
+/// Image redessinée à la taille donnée.
+pub fn scale(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
+    image.resize_exact(width, height, FilterType::Lanczos3)
+}
+
 /// JPEG et BMP n'ont pas de transparence : on aplatit sur du blanc plutôt que sur du noir.
 pub fn flatten_on_white(image: &DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {

@@ -16,6 +16,8 @@ public enum FileOperation
     Compress,
     StripMetadata,
     MergePdf,
+    /// <summary>Ouvre l'écran de recadrage et de taille (<see cref="ImageEdit"/>).</summary>
+    Resize,
 }
 
 /// <summary>Un fichier glissé : sa catégorie et un identifiant de format (png, jpeg, pdf, txt…).</summary>
@@ -25,7 +27,28 @@ public sealed record FileInput(FileCategory Category, string Format);
 /// Une part du camembert. <c>Icon</c> est un nom abstrait (photo, document, compress…) que l'app
 /// traduit dans sa police d'icônes ; <c>Format</c> est le format produit, s'il y en a un.
 /// </summary>
-public sealed record FileAction(string Id, string Title, string Icon, FileOperation Operation, string? Format);
+/// <remarks>
+/// <c>Options</c> : les choix du sous-anneau, qui s'ouvre quand le curseur passe sur la part ;
+/// <c>DefaultOption</c> : celui retenu quand les fichiers sont lâchés sur la part elle-même.
+/// </remarks>
+public sealed record FileAction(
+    string Id, string Title, string Icon, FileOperation Operation, string? Format,
+    IReadOnlyList<FileChoice>? Options = null, int DefaultOption = 0)
+{
+    /// <summary>Le choix à appliquer : celui visé dans le sous-anneau, sinon celui par défaut.</summary>
+    public FileChoice? Choice(int? option)
+    {
+        var index = option ?? DefaultOption;
+        return Options is not null && index >= 0 && index < Options.Count ? Options[index] : null;
+    }
+}
+
+/// <summary>
+/// Un choix du sous-anneau d'une part : « Léger », « Moyen », « Fort »… <c>Suffix</c> s'ajoute au
+/// nom du fichier produit. <c>MaxSide</c> : plus grand côté en pixels ; <c>Quality</c> : qualité de
+/// l'encodage, de 1 à 100.
+/// </summary>
+public sealed record FileChoice(string Id, string Title, string Suffix, int? MaxSide = null, int? Quality = null);
 
 /// <summary>
 /// Ce que l'app sait faire : formats d'image qu'elle peut écrire et opérations disponibles

@@ -14,7 +14,7 @@
   <img alt="Linux X11 (preview)" src="https://img.shields.io/badge/Linux-X11%20preview-3a6ea5?style=flat-square">
   <img alt="Shared Rust core" src="https://img.shields.io/badge/core-Rust-5e92cc?style=flat-square">
   <img alt="Menu bar app" src="https://img.shields.io/badge/menu%20bar-only-5e92cc?style=flat-square">
-  <img alt="No network access" src="https://img.shields.io/badge/network-none-82b899?style=flat-square">
+  <img alt="Your files stay on your computer" src="https://img.shields.io/badge/files-stay%20on%20your%20computer-82b899?style=flat-square">
   <img alt="App Sandbox" src="https://img.shields.io/badge/App%20Sandbox-on-82b899?style=flat-square">
 </p>
 
@@ -38,9 +38,10 @@ file on a slice and the result appears **next to the original**, in the same fol
 window to manage and no Dock icon: Bergamote runs quietly in the menu bar, the Windows notification
 area or the Linux tray. The interface is available in **English and French**.
 
-Nothing leaves your computer. On the Mac, the app is sandboxed **without any network
-entitlement**, so this is enforced by macOS, not just promised. Windows and Linux versions, built on the
-same core, are in preview.
+Your files never leave your computer. On the Mac, the app that handles them is sandboxed **without
+any network entitlement**, so this is enforced by macOS, not just promised. The one thing Bergamote
+asks the internet, once a day, is the number of its latest version, and you can turn that off.
+Windows and Linux versions, built on the same core, are in preview.
 
 ## What it looks like
 
@@ -68,14 +69,16 @@ same core, are in preview.
 
 - 🎯 **Radial menu anywhere.** Drag files from Finder or any app, tap ⇧ or ⌘ (or hold it before you start dragging), drop on a slice.
 - 🔄 **Conversions.** Images to PNG, JPEG, HEIC, AVIF, TIFF, GIF, BMP or PDF; PDF pages to images; Word, RTF and text to PDF and back.
-- 🗜 **Compression.** Photos resized and re-encoded, PDF images optimized; nothing is written if there is nothing to gain.
+- 🗜 **Compression.** Photos resized and re-encoded at one of three levels, PDF images optimized; nothing is written if there is nothing to gain.
+- 📐 **Resize and crop.** Drop images on Resize and a screen opens: drag a frame over the preview to crop, freely or at 1:1, 4:3, 3:2 or 16:9, and type the final width or height. Images are never enlarged, and keep their format.
 - 🕶 **Anonymization.** Strips EXIF, GPS location and camera data from photos, author and title from PDFs, while keeping photos the right way up.
 - 🔎 **Searchable PDFs and text.** Adds an invisible OCR text layer to scans, or extracts the text of any document, with Apple's on-device Vision OCR.
 - 📁 **Results stay where you work.** Output is written next to the original, never over it (`photo 2.jpeg` if needed), without opening Finder.
 - 🪶 **Menu bar only.** No window, no Dock icon. A soft click marks each slice as you move across the wheel.
 - 🚀 **Starts with your computer** if you turn it on in Settings.
 - 🌍 **English and French.** Follows the system language, or the one you choose in Settings, without restarting.
-- 🔒 **Private by design.** No account, no network access, no telemetry.
+- 🔔 **Tells you about new versions.** Once a day at most; **Update** opens the right download for your system. Nothing installs by itself, and the check can be turned off in Settings.
+- 🔒 **Private by design.** No account, no telemetry, and your files never leave your computer.
 
 ## The wheel
 
@@ -87,8 +90,20 @@ The slices adapt to the files you drag. A format macOS cannot write on your syst
 | | PDF | Pages as PNG / JPEG / HEIC · TXT |
 | | Word, RTF, text | PDF · DOCX · RTF · TXT |
 | | Images and PDFs together | PDF (merged) · TXT |
-| **Tools** (⌘) | Images, PDF | Compress · Anonymize · Searchable · Merge · Text |
+| **Tools** (⌘) | Images | Compress · Resize · Anonymize · Searchable · Merge · Text |
+| | PDF | Compress · Anonymize · Searchable · Merge · Text |
 | | Word, RTF, text | Text |
+
+**Compress**, for images, opens a second ring when you hover it: Light, **Medium** or Strong. Drop
+the files on a level, or on the slice itself for Medium (the tinted one).
+
+**Resize** has no ready-made sizes: dropping images on it opens a screen.
+
+- Drag the handles of the frame over the preview to crop, or its inside to move it. The frame is
+  free, or held at 1:1, 4:3, 3:2 or 16:9 (9:16 in a portrait photo).
+- Type the final width or height in pixels: the other follows. An image is never enlarged.
+- **Create** writes `photo (1920x1080).jpg` next to the original, in the same format.
+- With several images, the preview shows the first one and the same settings apply to all.
 
 Keys can be changed in **Settings**, where you can also turn the click sound on or off.
 
@@ -104,6 +119,7 @@ slices it could not run are not offered.
 | PDF pages to images | ✓ | ✓ | ✓ |
 | Images and PDFs to one PDF | ✓ | ✓ | ✓ |
 | Compress | images, PDF | images | images |
+| Resize and crop | images | images | images |
 | Anonymize | images, PDF | images, PDF | images, PDF |
 | Text from PDF and Office files | ✓ | ✓ | ✓ |
 | Text from images (OCR) | Vision | Windows OCR | Tesseract, if installed |
@@ -167,6 +183,15 @@ Launching it again reopens the settings.
 - **OCR is optional.** Install `tesseract-ocr` (and `tesseract-ocr-fra` for French) to get text
   from images and searchable PDFs; without it those slices are not offered.
 
+### Updates
+
+Once a day, Bergamote asks GitHub for the number of its latest version. When there is a newer one,
+**Update to x.y.z** appears in the menu of its icon and in Settings: it opens the download that
+suits your installation in your browser, and you install it over the current version (on the Mac,
+quit Bergamote first). **Check now** and the switch for the daily check are in Settings.
+
+Version 0.1.0 does not check for updates: install the next one by hand.
+
 ### From source
 
 All three apps need [Rust](https://rustup.rs) to build the shared core.
@@ -212,7 +237,7 @@ cargo run --release --manifest-path linux/Cargo.toml
 
 ```
 core/      Rust: gesture state machine, wheel geometry, slice catalog, file naming,
-           every text in English and French, click sound. C ABI in core/include.
+           every text in English and French, click sound, update rules. C ABI in core/include.
 mac/       Swift 6 menu bar app. Links the core as an XCFramework; conversions with
            ImageIO, PDFKit, CoreText and Vision.
 windows/   C# / .NET 8 notification-area app (WPF). Calls the core with P/Invoke;
@@ -241,9 +266,21 @@ docs/      The website.
 
 ## Privacy
 
-On the Mac, Bergamote has no network entitlement: macOS blocks every connection, whatever the code
-does. The Windows and Linux apps are not sandboxed, but make no network connection either. The
-only files it writes are the results you ask for, next to their originals. Its settings, including
+Your files, their names and what you do with them are never sent anywhere. Conversions and text
+recognition run on your computer, and Bergamote works offline.
+
+The only connection is the update check: once a day at most, a request to
+`api.github.com` for the latest release of Bergamote. It carries no identifier and nothing about you
+or your files; like any website you visit, GitHub sees the address it comes from. Turn off
+**Check for updates once a day** in Settings and Bergamote makes no connection at all, unless you
+click **Check now**.
+
+On the Mac, this is enforced by macOS. The app has no network entitlement, so the process that reads
+your files cannot connect, whatever its code does. The check runs in a separate component, in its
+own sandbox, with the opposite rights: it can connect, but has no access to your files, and the app
+hands it nothing. The Windows and Linux apps are not sandboxed and make that same single request.
+
+The only files Bergamote writes are the results you ask for, next to their originals. Its settings, including
 folder permissions, live in `~/Library/Containers/com.example.bergamote/` and can be reviewed and
 revoked in Settings.
 
@@ -280,12 +317,16 @@ The website is a single static page in [`docs/`](docs/), published with GitHub P
 
 To debug the gesture on the Mac, launch with `open mac/build/Bergamote.app --args -wheel.debug YES` and follow
 `/usr/bin/log stream --predicate 'subsystem == "com.example.bergamote"'`. With
-`-wheel.demo conversion`, the wheel opens on its own after two seconds to test the display.
+`-wheel.demo conversion`, the wheel opens on its own after two seconds to test the display. With
+`-update.currentVersion 0.0.1`, the app believes it is that version and offers the latest one. On
+Windows and Linux, `BERGAMOTE_UPDATE_URL` replaces the address the update check asks.
 
 ## Roadmap
 
 - Notarized, signed releases on the Mac and a signed Windows installer
-- Option panels for tools (compression level, output format)
+- Updates installed in one click, on Windows first, then on the Mac once releases are notarized
+- In the resize screen: a frame turned against the image (9:16 in a landscape photo), and a preview of each image of a batch
+- Video compression, and GIF to and from MP4
 - PDF compression on Windows and Linux, searchable PDFs on Windows
 - A gesture that works under Wayland
 

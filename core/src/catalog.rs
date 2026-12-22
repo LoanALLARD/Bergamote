@@ -38,6 +38,26 @@ pub enum Operation {
     Compress,
     StripMetadata,
     MergePdf,
+    Resize,
+}
+
+/// Un choix du sous-anneau d'une part : « Léger », « Moyen », « Fort »… Ses paramètres sont les
+/// mêmes sur les trois systèmes ; `suffix` s'ajoute au nom du fichier produit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub title: String,
+    pub suffix: String,
+    /// Compresser : le plus grand côté tient dans cette taille, en pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_side: Option<u32>,
+    /// Compresser : qualité de l'encodage, de 1 à 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<u32>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 /// Une part du camembert. `icon` est un nom abstrait que chaque application traduit dans sa
@@ -50,6 +70,13 @@ pub struct Action {
     pub operation: Operation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Choix du sous-anneau, qui s'ouvre quand le curseur passe sur la part. Vide : la part
+    /// s'exécute telle quelle.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Choice>,
+    /// Choix retenu quand les fichiers sont lâchés sur la part elle-même.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub default_option: usize,
 }
 
 impl Action {
@@ -61,7 +88,20 @@ impl Action {
             icon: icon.to_owned(),
             operation,
             format: format.map(str::to_owned),
+            options: Vec::new(),
+            default_option: 0,
         }
+    }
+
+    fn with_options(mut self, options: Vec<Choice>, default_option: usize) -> Self {
+        self.default_option = default_option.min(options.len().saturating_sub(1));
+        self.options = options;
+        self
+    }
+
+    /// Le choix à appliquer : celui visé dans le sous-anneau, sinon celui par défaut.
+    pub fn choice(&self, option: Option<usize>) -> Option<&Choice> {
+        self.options.get(option.unwrap_or(self.default_option))
     }
 }
 
@@ -110,6 +150,7 @@ impl Platform {
             }
             Operation::StripMetadata => has("strip_metadata"),
             Operation::MergePdf => has("merge_pdf"),
+            Operation::Resize => has("resize"),
         }
     }
 }
@@ -205,9 +246,16 @@ fn conversions(inputs: &[Input], categories: &BTreeSet<Category>, platform: &Pla
 
 fn tools(inputs: &[Input], categories: &BTreeSet<Category>, language: Language) -> Vec<Action> {
     let title = |key| i18n::tr(language, key);
+    let only_images = categories.iter().all(|c| *c == Category::Image);
     let mut actions = Vec::new();
     if categories.iter().all(|c| matches!(c, Category::Image | Category::Pdf)) {
-        actions.push(Action::new(title("action.compress"), "compress", Operation::Compress, None));
+        let compress = Action::new(title("action.compress"), "compress", Operation::Compress, None);
+        // Les niveaux ne valent que pour des images : un PDF se compresse d'une seule façon.
+        actions.push(if only_images { compress.with_options(compression_levels(language), 1) } else { compress });
+        if only_images {
+            // Pas de choix tout faits : la part ouvre un écran pour recadrer et choisir la taille.
+            actions.push(Action::new(title("action.resize"), "resize", Operation::Resize, None));
+        }
         // Retire EXIF, GPS, auteur…
         actions.push(Action::new(title("action.anonymize"), "anonymize", Operation::StripMetadata, None));
         actions.push(Action::new(title("action.searchable"), "searchable", Operation::MakeSearchable, None));
@@ -217,6 +265,21 @@ fn tools(inputs: &[Input], categories: &BTreeSet<Category>, language: Language) 
     }
     actions.push(extract(title("action.text"), "extract"));
     actions
+}
+
+/// Niveaux de compression : qualité de l'encodage et taille maximale. « Moyen » est le réglage
+/// d'origine de Bergamote.
+fn compression_levels(language: Language) -> Vec<Choice> {
+    [("light", "option.light", 80, 3840), ("medium", "option.medium", 60, 2560), ("strong", "option.strong", 40, 1600)]
+        .into_iter()
+        .map(|(id, key, quality, max_side)| Choice {
+            id: id.to_owned(),
+            title: i18n::tr(language, key).to_owned(),
+            suffix: i18n::tr(language, "suffix.compressed").to_owned(),
+            quality: Some(quality),
+            max_side: Some(max_side),
+        })
+        .collect()
 }
 
 /// Catégorie et format d'après l'extension, pour les plateformes sans système de types riche.
@@ -287,7 +350,14 @@ mod tests {
         let for_images = actions(WheelKind::Tools, &[image("png"), image("jpeg")], &platform, French);
         assert_eq!(
             for_images.iter().map(|a| a.operation).collect::<Vec<_>>(),
-            [Operation::Compress, Operation::StripMetadata, Operation::MakeSearchable, Operation::MergePdf, Operation::ExtractText]
+            [
+                Operation::Compress,
+                Operation::Resize,
+                Operation::StripMetadata,
+                Operation::MakeSearchable,
+                Operation::MergePdf,
+                Operation::ExtractText
+            ]
         );
         let text = Input { category: Category::Text, format: "txt".into() };
         assert_eq!(actions(WheelKind::Tools, &[text], &platform, French).iter().map(|a| a.operation).collect::<Vec<_>>(), [Operation::ExtractText]);
@@ -308,11 +378,13 @@ mod tests {
             writable: vec!["png".into(), "jpeg".into(), "tiff".into(), "gif".into(), "bmp".into()],
             readable: None,
             capabilities: Some(
-                ["convert_images", "render_pages", "extract_text", "ocr", "compress", "strip_metadata", "merge_pdf"].map(String::from).to_vec(),
+                ["convert_images", "render_pages", "extract_text", "ocr", "compress", "resize", "strip_metadata", "merge_pdf"]
+                    .map(String::from)
+                    .to_vec(),
             ),
         };
         let for_images = actions(WheelKind::Tools, &[image("png"), image("png")], &windows, French);
-        assert_eq!(titles(&for_images), ["Compresser", "Anonymiser", "Fusionner", "Texte"]);
+        assert_eq!(titles(&for_images), ["Compresser", "Redimensionner", "Anonymiser", "Fusionner", "Texte"]);
         // Compresser un PDF demande « compress_pdf ».
         let pdf = Input { category: Category::Pdf, format: "pdf".into() };
         assert_eq!(titles(&actions(WheelKind::Tools, &[pdf], &windows, French)), ["Anonymiser", "Texte"]);
@@ -340,9 +412,37 @@ mod tests {
     #[test]
     fn titles_follow_the_language() {
         let tools = actions(WheelKind::Tools, &[image("png"), image("jpeg")], &mac(&[]), English);
-        assert_eq!(titles(&tools), ["Compress", "Anonymize", "Searchable", "Merge", "Text"]);
+        assert_eq!(titles(&tools), ["Compress", "Resize", "Anonymize", "Searchable", "Merge", "Text"]);
         // Les identifiants, eux, ne changent pas.
         assert_eq!(tools[0].id, "compress");
+    }
+
+    #[test]
+    fn slices_with_a_sub_ring() {
+        let platform = mac(&[]);
+        let tools = actions(WheelKind::Tools, &[image("jpeg")], &platform, French);
+        let options = |operation| {
+            let action = tools.iter().find(|a| a.operation == operation).unwrap();
+            (action.options.iter().map(|o| o.title.as_str()).collect::<Vec<_>>(), action.choice(None).map(|o| o.id.as_str()))
+        };
+        assert_eq!(options(Operation::Compress), (vec!["Léger", "Moyen", "Fort"], Some("medium")));
+        // « Redimensionner » n'a pas de choix tout faits : la part ouvre un écran.
+        assert_eq!(options(Operation::Resize), (vec![], None));
+        assert_eq!(options(Operation::StripMetadata), (vec![], None));
+        assert_eq!(tools[0].choice(Some(2)).unwrap().quality, Some(40));
+        assert_eq!(tools[0].choice(Some(9)), None);
+        // « Moyen » reprend le réglage d'origine de la compression.
+        let medium = tools[0].choice(None).unwrap();
+        assert_eq!((medium.quality, medium.max_side, medium.suffix.as_str()), (Some(60), Some(2560), " (compressé)"));
+
+        // Un PDF ne se redimensionne pas, et sa compression n'a pas de niveaux.
+        let pdf = Input { category: Category::Pdf, format: "pdf".into() };
+        let mixed = actions(WheelKind::Tools, &[image("jpeg"), pdf], &platform, French);
+        assert!(mixed.iter().all(|a| a.options.is_empty() && a.operation != Operation::Resize));
+        // Une plateforme qui ne sait pas redimensionner ne le propose pas.
+        let limited = Platform { capabilities: Some(vec!["compress".into()]), ..Platform::default() };
+        assert_eq!(titles(&actions(WheelKind::Tools, &[image("png")], &limited, English)), ["Compress"]);
+        assert_eq!(actions(WheelKind::Tools, &[image("png")], &limited, English)[0].options[2].title, "Strong");
     }
 
     #[test]
@@ -360,5 +460,9 @@ mod tests {
             serde_json::to_string(&action).unwrap(),
             r#"{"id":"convert_images:png","title":"PNG","icon":"photo","operation":"convert_images","format":"png"}"#
         );
+        let resize = Action::new("Redimensionner", "resize", Operation::Resize, None);
+        assert_eq!(serde_json::to_string(&resize).unwrap(), r#"{"id":"resize","title":"Redimensionner","icon":"resize","operation":"resize"}"#);
+        let levels = Action::new("Compresser", "compress", Operation::Compress, None).with_options(compression_levels(French), 1);
+        assert!(serde_json::to_string(&levels).unwrap().ends_with(r#""max_side":1600,"quality":40}],"default_option":1}"#));
     }
 }

@@ -22,7 +22,7 @@ public sealed class WindowsFileConverter
     /// </summary>
     public static readonly PlatformAbilities Abilities = new(
         ["png", "jpeg", "tiff", "gif", "bmp"],
-        ["convert_images", "render_pages", "extract_text", "ocr", "compress", "strip_metadata", "merge_pdf"]);
+        ["convert_images", "render_pages", "extract_text", "ocr", "compress", "resize", "strip_metadata", "merge_pdf"]);
 
     public string? OutputDirectory { get; init; }
     public double ImageQuality { get; init; } = 0.85;
@@ -30,16 +30,23 @@ public sealed class WindowsFileConverter
     public int CompressionMaxPixelSize { get; init; } = 2560;
     public double RenderDpi { get; init; } = 150;
 
-    /// <summary>Exécute l'action et renvoie les fichiers créés. Une compression qui ne gagne rien ne produit rien.</summary>
-    public IReadOnlyList<string> Perform(FileAction action, IReadOnlyList<string> paths)
+    /// <summary>
+    /// Exécute l'action et renvoie les fichiers créés. <paramref name="choice"/> est le choix du
+    /// sous-anneau (niveau de compression) ; sans lui, celui par défaut de l'action.
+    /// <paramref name="edit"/> : les réglages de l'écran « Redimensionner ». Une compression qui ne
+    /// gagne rien ne produit rien, pas plus qu'une image que les réglages laisseraient telle quelle.
+    /// </summary>
+    public IReadOnlyList<string> Perform(FileAction action, IReadOnlyList<string> paths, FileChoice? choice = null, ImageEdit? edit = null)
     {
         if (OutputDirectory is not null) Directory.CreateDirectory(OutputDirectory);
+        choice ??= action.Choice(null);
         return action.Operation switch
         {
             FileOperation.ConvertImages => paths.Select(path => ConvertImage(path, FormatOf(action))).ToList(),
             FileOperation.RenderPages => paths.SelectMany(path => RenderPages(path, FormatOf(action))).ToList(),
             FileOperation.ExtractText => paths.Select(ExtractText).ToList(),
-            FileOperation.Compress => paths.Select(Compress).OfType<string>().ToList(),
+            FileOperation.Compress => paths.Select(path => Compress(path, choice)).OfType<string>().ToList(),
+            FileOperation.Resize => paths.Select(path => Resize(path, edit ?? ImageEdit.None)).OfType<string>().ToList(),
             FileOperation.StripMetadata => paths.Select(StripMetadata).ToList(),
             FileOperation.MergePdf => [MergeIntoPdf(paths)],
             _ => throw Unavailable(action.Title),
@@ -64,17 +71,48 @@ public sealed class WindowsFileConverter
         return output;
     }
 
-    /// <summary>Réduit à 2560 px au plus et réencode (JPEG, ou PNG s'il y a de la transparence).</summary>
-    public string? Compress(string path)
+    /// <summary>
+    /// Recadre l'image sur le cadre choisi puis la ramène à la taille saisie, sans jamais
+    /// l'agrandir, dans son format d'origine. L'orientation est appliquée aux pixels.
+    /// </summary>
+    public string? Resize(string path, ImageEdit edit)
+    {
+        var image = ImageCodec.Load(path);
+        var plan = edit.Plan(image.PixelWidth, image.PixelHeight);
+        if (!plan.Changes) return null;
+        var kept = ImageCodec.Crop(image, plan.X, plan.Y, plan.CropWidth, plan.CropHeight);
+        var result = (plan.Width, plan.Height) == (plan.CropWidth, plan.CropHeight) ? kept : ImageCodec.Scale(kept, plan.Width, plan.Height);
+        return SaveLikeSource(result, path, plan.Suffix);
+    }
+
+    /// <summary>
+    /// Écrit l'image dans le format de l'original quand Windows sait l'écrire, avec la même
+    /// extension (« .jpg », « .tif ») ; sinon en PNG s'il y a de la transparence, en JPEG autrement.
+    /// </summary>
+    private string SaveLikeSource(System.Windows.Media.Imaging.BitmapSource image, string path, string suffix)
+    {
+        var original = FileActionCatalog.InputForPath(path).Format;
+        var kept = Abilities.Writable.Contains(original);
+        var format = kept ? original : ImageCodec.HasAlpha(image) ? "png" : "jpeg";
+        var output = Output(path, suffix, kept ? Path.GetExtension(path).TrimStart('.') : format);
+        ImageCodec.Save(image, output, format, ImageQuality);
+        return output;
+    }
+
+    /// <summary>
+    /// Réduit à 2560 px au plus et réencode (JPEG, ou PNG s'il y a de la transparence) ; un niveau
+    /// de compression choisi dans le sous-anneau fixe une autre taille et une autre qualité.
+    /// </summary>
+    public string? Compress(string path, FileChoice? choice = null)
     {
         if (FileActionCatalog.InputForPath(path).Category == FileCategory.Pdf)
         {
             throw Unavailable(AppLanguage.Text("action.compress"));
         }
-        var image = ImageCodec.Resize(ImageCodec.Load(path), CompressionMaxPixelSize);
+        var image = ImageCodec.Resize(ImageCodec.Load(path), choice?.MaxSide ?? CompressionMaxPixelSize);
         var format = ImageCodec.HasAlpha(image) ? "png" : "jpeg";
-        var output = Output(path, AppLanguage.Text("suffix.compressed"), format);
-        ImageCodec.Save(image, output, format, CompressionQuality);
+        var output = Output(path, choice?.Suffix ?? AppLanguage.Text("suffix.compressed"), format);
+        ImageCodec.Save(image, output, format, choice?.Quality / 100.0 ?? CompressionQuality);
         if (new FileInfo(output).Length >= new FileInfo(path).Length)
         {
             File.Delete(output);

@@ -149,6 +149,92 @@ struct ConversionTests {
         #expect(try converter.perform(.compress, on: [tiny]).isEmpty)
     }
 
+    @Test func compressionLevels() throws {
+        let big = try Images.write(Images.noise(width: 3000, height: 2000), to: input.appendingPathComponent("niveaux.png"), type: .png)
+        let level = { (id: String, quality: Int, side: Int) in ActionChoice(id: id, title: id, suffix: " (\(id))", maxSide: side, quality: quality) }
+        let light = try #require(try converter.perform(.compress, choice: level("léger", 80, 3840), on: [big]).first)
+        let strong = try #require(try converter.perform(.compress, choice: level("fort", 40, 1600), on: [big]).first)
+        #expect(light.lastPathComponent == "niveaux (léger).jpeg")
+        #expect(try #require(Images.load(light)).width == 3000)
+        #expect(try #require(Images.load(strong)).width == 1600)
+        #expect(FileConverter.size(of: strong) < FileConverter.size(of: light) / 2)
+    }
+
+    @Test func resizingKeepsTheFormatAndNeverEnlarges() throws {
+        let photo = try Images.write(Images.noise(width: 1200, height: 800), to: input.appendingPathComponent("photo.jpg"), type: .jpeg)
+        let resized = try #require(try converter.perform(.resize, edit: ImageEdit(value: 600), on: [photo]).first)
+        #expect(resized.lastPathComponent == "photo (600x400).jpg")
+        let image = try #require(Images.load(resized))
+        #expect(image.width == 600 && image.height == 400)
+
+        // La hauteur saisie : la largeur suit.
+        let byHeight = try #require(try converter.perform(.resize, edit: ImageEdit(side: .height, value: 200), on: [photo]).first)
+        #expect(byHeight.lastPathComponent == "photo (300x200).jpg")
+        // Plus grande que l'image, ou rien de changé : aucun fichier.
+        #expect(try converter.perform(.resize, edit: ImageEdit(value: 1920), on: [photo]).isEmpty)
+        #expect(try converter.perform(.resize, on: [photo]).isEmpty)
+
+        // La transparence et le format PNG sont conservés.
+        let logo = try Images.write(Images.redSquareOnTransparent(), to: input.appendingPathComponent("logo.png"), type: .png)
+        let small = try #require(try converter.perform(.resize, edit: ImageEdit(value: 32), on: [logo]).first)
+        #expect(small.pathExtension == "png")
+        let pixels = try #require(Images.load(small))
+        #expect(pixels.width == 32 && FileConverter.hasAlpha(pixels))
+
+        // Une photo couchée (orientation EXIF 6, 80 × 60) : la taille se compte à l'endroit.
+        let turned = input.appendingPathComponent("couchée.jpg")
+        try Images.writeJPEGWithMetadata(to: turned)
+        let upright = try #require(try converter.perform(.resize, edit: ImageEdit(value: 30), on: [turned]).first)
+        let result = try #require(Images.load(upright))
+        #expect(result.width == 30 && result.height == 40)
+        #expect((try #require(Images.properties(upright))[kCGImagePropertyOrientation] as? Int ?? 1) == 1)
+    }
+
+    @Test func croppingKeepsTheFrame() throws {
+        // Bande rouge au milieu d'une image 400 × 200 : le carré central la garde entière.
+        let context = Images.context(width: 400, height: 200, alpha: false)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 100, y: 0, width: 200, height: 200))
+        let banner = try Images.write(try #require(context.makeImage()), to: input.appendingPathComponent("bande.png"), type: .png)
+
+        let square = ImageEdit(frame: ImageEdit.frame(ratio: [1, 1], width: 400, height: 200), ratio: [1, 1])
+        let cropped = try #require(try converter.perform(.resize, edit: square, on: [banner]).first)
+        #expect(cropped.lastPathComponent == "bande (200x200).png")
+        let image = try #require(Images.load(cropped))
+        #expect(image.width == 200 && image.height == 200)
+        let corner = Images.pixel(of: image, x: 2, y: 2)
+        #expect(corner.r > 200 && corner.g < 60)
+
+        // Cadre libre sur la moitié gauche : du blanc à gauche, du rouge à droite.
+        let half = ImageEdit(frame: CGRect(x: 0, y: 0, width: 0.5, height: 1))
+        let leftFile = try #require(try converter.perform(.resize, edit: half, on: [banner]).first)
+        let left = try #require(Images.load(leftFile))
+        #expect(left.width == 200 && left.height == 200)
+        #expect(Images.pixel(of: left, x: 20, y: 100).g > 200 && Images.pixel(of: left, x: 180, y: 100).g < 60)
+
+        // Recadrer puis réduire, en une fois.
+        var small = square
+        small.value = 50
+        let reduced = try #require(try converter.perform(.resize, edit: small, on: [banner]).first)
+        #expect(reduced.lastPathComponent == "bande (50x50).png")
+        let reducedImage = try #require(Images.load(reduced))
+        #expect(Images.pixel(of: reducedImage, x: 25, y: 25).g < 60)
+
+        // Plusieurs images : chacune garde les proportions demandées, même d'une autre forme ;
+        // 16:9 sur une image en hauteur donne du 9:16.
+        let portrait = try Images.write(Images.solid(width: 300, height: 800), to: input.appendingPathComponent("portrait.png"), type: .png)
+        let squares = try converter.perform(.resize, edit: square, on: [banner, portrait])
+        #expect(squares.map(\.lastPathComponent) == ["bande (200x200) 3.png", "portrait (300x300).png"])
+        let wide = ImageEdit(frame: ImageEdit.frame(ratio: [16, 9], width: 400, height: 200), ratio: [16, 9])
+        let tallFile = try #require(try converter.perform(.resize, edit: wide, on: [portrait]).first)
+        let tall = try #require(Images.load(tallFile))
+        #expect(tall.width == 300 && tall.height == 533)
+        // Déjà carrée : aucun fichier.
+        #expect(try converter.perform(.resize, edit: square, on: [cropped]).isEmpty)
+    }
+
     @Test func resultsLandBesideTheOriginal() throws {
         let png = try Images.write(Images.redSquareOnTransparent(), to: input.appendingPathComponent("logo.png"), type: .png)
         let produced = try FileConverter().perform(.convertImages(.jpeg), on: [png])

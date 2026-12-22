@@ -334,8 +334,8 @@
           </div>
           <div class="feature">
             <div class="icon" aria-hidden="true">🗜</div>
-            <h3>Compress</h3>
-            <p>Photos resized and re-encoded, and on the Mac, PDF images optimized. If there is nothing to gain, nothing is written.</p>
+            <h3>Compress, resize, crop</h3>
+            <p>Compress at one of three levels, picked in a second ring. Resize opens a screen: drag a frame over the preview to crop, type the final size. If there is nothing to gain, nothing is written.</p>
           </div>
           <div class="feature">
             <div class="icon" aria-hidden="true">🕶</div>
@@ -377,7 +377,7 @@
             <img src="assets/wheel-tools.png" alt="The tools wheel for four PDF files" width="680" height="680" loading="lazy">
             <h3><kbd>⌘</kbd> <kbd>Ctrl</kbd> Tools</h3>
             <p>For images and PDFs.</p>
-            <div class="slices"><span>Compress</span><span>Anonymize</span><span>Searchable</span><span>Merge</span><span>Text</span></div>
+            <div class="slices"><span>Compress</span><span>Resize</span><span>Anonymize</span><span>Searchable</span><span>Merge</span><span>Text</span></div>
           </div>
         </div>
       </div>
@@ -390,7 +390,8 @@
           <h2>Your files never leave your computer.</h2>
           <p class="lead">On the Mac, not as a promise but as a guarantee enforced by macOS.</p>
           <ul class="checklist">
-            <li><span><strong>No network access.</strong> On the Mac, the App Sandbox blocks every connection, whatever the code does. The Windows and Linux apps make none either.</span></li>
+            <li><span><strong>No way out for your files.</strong> On the Mac, the app that reads them has no network access: the App Sandbox blocks every connection, whatever the code does.</span></li>
+            <li><span><strong>One question a day.</strong> Bergamote asks GitHub for the number of its latest version, and sends nothing about you or your files. You can turn it off in Settings.</span></li>
             <li><span><strong>On-device only.</strong> Conversions and OCR run on your computer: Apple's frameworks and Vision on the Mac, Windows imaging, PDF and OCR on Windows, Rust libraries and Tesseract on Linux.</span></li>
             <li><span><strong>Minimal access.</strong> Bergamote only works on the files you drop on it. On the Mac, saving next to them takes one folder permission you can revoke in Settings.</span></li>
             <li><span><strong>No account, no telemetry.</strong> Nothing to sign up for, nothing reported back.</span></li>
@@ -477,7 +478,7 @@ cargo run --release --manifest-path linux/Cargo.toml</code></pre>
           </details>
           <details>
             <summary>Does it work on Windows and Linux?</summary>
-            <p>Yes, in preview. The three apps share one core, so the gesture, the slices, the file names and the two languages are the same. Windows and Linux convert images, render PDF pages, compress and anonymize images, anonymize and merge PDFs, and extract text. Word and RTF conversion and PDF compression are Mac only for now; searchable PDFs need the Mac, or Linux with Tesseract.</p>
+            <p>Yes, in preview. The three apps share one core, so the gesture, the slices, the file names and the two languages are the same. Windows and Linux convert images, render PDF pages, compress, resize, crop and anonymize images, anonymize and merge PDFs, and extract text. Word and RTF conversion and PDF compression are Mac only for now; searchable PDFs need the Mac, or Linux with Tesseract.</p>
           </details>
           <details>
             <summary>Why does the Linux version need an X11 session?</summary>
@@ -486,6 +487,10 @@ cargo run --release --manifest-path linux/Cargo.toml</code></pre>
           <details>
             <summary>Why does macOS ask me to allow my home folder?</summary>
             <p>Sandboxed apps can only write where you allow them. Dropping a file gives access to that file alone, so saving the result next to it needs permission for its folder. Allowing your home folder once covers every folder inside it. You can revoke it at any time in Settings.</p>
+          </details>
+          <details>
+            <summary>How do I update Bergamote?</summary>
+            <p>When a newer version is out, “Update” appears in the menu of its icon and in Settings. It opens the right download in your browser, and you install it over the current version. Nothing installs by itself. Version 0.1.0 does not check for updates, so install the next one by hand.</p>
           </details>
           <details>
             <summary>Does it change my original files?</summary>

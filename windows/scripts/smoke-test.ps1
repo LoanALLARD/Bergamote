@@ -1,6 +1,7 @@
 # End-to-end test of the published app on a real Windows machine, driven like a person would:
 # start the app, drag a file out of a window, tap Shift, drop the file on the first slice of the
-# wheel, and find the converted file next to the original.
+# wheel, and find the converted file next to the original; then drop it on Resize in the tools wheel,
+# type a width in the screen that opens, and find the resized file.
 #
 #   dotnet publish windows/Bergamote.Windows -c Release -r win-x64 --self-contained -o windows/publish
 #   dotnet build windows/Bergamote.DragSource -c Release
@@ -38,6 +39,29 @@ function Move-Pointer($x, $y) {
     Start-Sleep -Milliseconds 40
 }
 
+# Updates: a stand-in for GitHub, on this machine, announces a version 9.9.9.
+$updateUrl = "http://localhost:8099/latest/"
+$releases = "https://github.com/LoanALLARD/Bergamote/releases"
+$portable = "Bergamote-9.9.9-windows-x64-portable.exe"
+$answer = "{`"tag_name`":`"v9.9.9`",`"assets`":[{`"name`":`"$portable`",`"browser_download_url`":`"$releases/download/v9.9.9/$portable`"}]}"
+$github = Start-ThreadJob -ArgumentList $updateUrl, $answer -ScriptBlock {
+    param($url, $answer)
+    $listener = [System.Net.HttpListener]::new()
+    $listener.Prefixes.Add($url)
+    $listener.Start()
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($answer)
+    while ($true) {
+        # Waiting in short steps, so that the job can be stopped at the end of the test.
+        $request = $listener.GetContextAsync()
+        while (-not $request.Wait(200)) { }
+        $context = $request.Result
+        $context.Response.ContentType = "application/json"
+        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        $context.Response.Close()
+    }
+}
+$env:BERGAMOTE_UPDATE_URL = $updateUrl
+
 $env:BERGAMOTE_DEBUG = "1"
 $env:BERGAMOTE_DRAG_LOG = Join-Path $work "drag.log"
 $app = Start-Process -FilePath $exe -PassThru
@@ -57,6 +81,9 @@ try {
     while (-not (Test-Path $debug) -and -not $app.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
     Check (Test-Path $debug) "the app starts and loads the shared core"
     Check (Test-Path $settings) "settings are written on first launch"
+    $deadline = (Get-Date).AddSeconds(20)
+    while (-not (Logged "update: UpToDate") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check (Logged "update: UpToDate; offered: 9\.9\.9") "the app finds out that a newer version exists"
 
     $drag = Start-Process -FilePath $source -ArgumentList "`"$photo`"" -PassThru
     Start-Sleep -Seconds 4
@@ -91,7 +118,6 @@ try {
     Check ((Test-Path $converted) -and ((Get-Item $converted).Length -gt 0)) "photo.jpeg is created next to the original"
     Check (Test-Path $photo) "the original is still there"
 
-    # Launching the app again while it runs opens its settings window.
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $automation = [System.Windows.Automation.AutomationElement]
     function Find-Window($title) {
@@ -108,10 +134,71 @@ try {
         $condition = New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, $name)
         return $parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
     }
+    function Find-Id($parent, $id) {
+        $condition = New-Object System.Windows.Automation.PropertyCondition($automation::AutomationIdProperty, $id)
+        return $parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    }
+
+    # Tools wheel: drag again, tap Ctrl, and drop on "Resize" (the second of four slices, on the
+    # right). There are no ready-made sizes: a screen opens, where the width is typed.
+    Start-Sleep -Milliseconds 1800
+    Move-Pointer 200 180
+    Start-Sleep -Milliseconds 300
+    [Smoke.Input]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    for ($step = 1; $step -le 20; $step++) { Move-Pointer (200 + $step * 22) (180 + $step * 11) }
+    Start-Sleep -Milliseconds 500
+    [Smoke.Input]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    [Smoke.Input]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+    Move-Pointer 642 401
+    Move-Pointer 640 400
+    Start-Sleep -Milliseconds 1200
+    Check (Logged "gesture: Tools") "the gesture (drag, then Ctrl) opens the tools wheel"
+    Check (Logged "slices: compress, resize, ") "the tools wheel offers Resize for an image"
+    for ($step = 1; $step -le 11; $step++) { Move-Pointer (640 + $step * 10) 400 }
+    Start-Sleep -Milliseconds 600
+    [Smoke.Input]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    $deadline = (Get-Date).AddSeconds(15)
+    while (-not (Logged "editor: resize") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check (Logged "editor: resize for 1 file") "dropping on Resize opens the resize screen instead of converting"
+    $editor = Find-Window "Resize $([char]0x201C)photo.png$([char]0x201D)"
+    Check ($null -ne $editor) "the resize screen is titled after the dropped image"
+    if ($editor) {
+        $widthBox = Find-Id $editor "width"
+        $heightBox = Find-Id $editor "height"
+        $value = [System.Windows.Automation.ValuePattern]::Pattern
+        Check ($widthBox.GetCurrentPattern($value).Current.Value -eq "400") "it starts at the size of the image"
+        $widthBox.GetCurrentPattern($value).SetValue("200")
+        Start-Sleep -Milliseconds 400
+        Check ($heightBox.GetCurrentPattern($value).Current.Value -eq "150") "typing a width updates the height in proportion"
+        (Find-Inside $editor "Create").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $resized = Join-Path $work "photo (200x150).png"
+        $deadline = (Get-Date).AddSeconds(15)
+        while (-not (Test-Path $resized) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+        Check (Logged "action: resize \[200x150\]") "Create runs the resize with the typed size"
+        $size = $null
+        if (Test-Path $resized) {
+            $image = [System.Drawing.Image]::FromFile($resized)
+            $size = "$($image.Width)x$($image.Height)"
+            $image.Dispose()
+        }
+        Check ($size -eq "200x150") "photo (200x150).png is created next to the original, at that size"
+        Start-Sleep -Milliseconds 2500
+        $title = New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, "Resize $([char]0x201C)photo.png$([char]0x201D)")
+        $still = $automation::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $title)
+        Check ($null -eq $still) "the resize screen closes once the file is created"
+    }
+
+    # Launching the app again while it runs opens its settings window.
     Start-Process -FilePath $exe -Wait
     $window = Find-Window "Bergamote Settings"
     Check ($null -ne $window) "launching the app again opens its settings"
     if ($window) {
+        $update = Find-Id $window "update"
+        Check (($null -ne $update) -and ($update.Current.Name -eq "Update to 9.9.9")) "the settings offer to update to that version"
+
         # Start at login: ticking the box writes the Run entry of the user, unticking removes it.
         $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
         $box = Find-Inside $window "Start Bergamote at login"
@@ -138,6 +225,9 @@ try {
         $box = Find-Inside $window "Start Bergamote at login"
         $toggle = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         Check ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) "the setting is shown as on after the restart"
+        $update = Find-Id $window "update"
+        Check (($null -ne $update) -and ($update.Current.Name -eq "Update to 9.9.9")) "the newer version is still offered after a restart"
+        Check (-not (Logged "update: Checking")) "it does not ask GitHub again the same day"
         $toggle.Toggle()
         Start-Sleep -Milliseconds 500
         $entry = (Get-ItemProperty -Path $run -ErrorAction SilentlyContinue).Bergamote
@@ -173,6 +263,7 @@ try {
     [Smoke.Input]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
     if ($drag -and -not $drag.HasExited) { $drag.Kill() }
     if (-not $app.HasExited) { $app.Kill() }
+    Remove-Job -Job $github -Force -ErrorAction SilentlyContinue
 }
 # The result, visible on the run summary without opening the log.
 $level = if ($failed) { "error" } else { "notice" }

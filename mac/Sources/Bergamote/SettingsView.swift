@@ -2,11 +2,13 @@ import BergamoteKit
 import SwiftUI
 
 struct SettingsView: View {
+    let updates: UpdateChecker
     @Environment(FolderAccessStore.self) private var folderAccess
     @AppStorage(RadialMenuController.enabledKey) private var isEnabled = true
     @AppStorage(RadialMenuController.conversionModifierKey) private var conversionModifier = WheelModifier.shift.rawValue
     @AppStorage(RadialMenuController.toolsModifierKey) private var toolsModifier = WheelModifier.command.rawValue
     @AppStorage(RadialMenuController.soundKey) private var playsSound = true
+    @AppStorage(UpdateChecker.enabledKey) private var checksUpdates = true
     @AppStorage(Localization.preferenceKey) private var language = Localization.systemPreference
     @State private var loginItem = LoginItem()
 
@@ -62,6 +64,27 @@ struct SettingsView: View {
                     Text(L("settings.language_system")).tag(Localization.systemPreference)
                     ForEach(Localization.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
+            }
+
+            Section {
+                Toggle(L("settings.update"), isOn: $checksUpdates)
+                    .onChange(of: checksUpdates) { _, enabled in
+                        if enabled { Task { await updates.checkIfDue() } }
+                    }
+                HStack {
+                    Text(updates.statusText)
+                    Spacer()
+                    if let update = updates.available {
+                        Button(L("update.action", ["version": update.version])) { updates.openDownload() }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button(L("settings.update_now")) { Task { await updates.check() } }
+                            .disabled(updates.status == .checking)
+                    }
+                }
+                .disabled(!updates.canCheck)
+            } footer: {
+                Text(L(updates.available == nil ? "settings.update_help" : "update.help_mac"))
             }
 
             Section {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test de bout en bout de l'app Linux sous un serveur X virtuel : démarrage, geste (glisser puis
-# Maj), affichage du camembert, dépôt sur une part, fichier produit. À lancer dans le conteneur
+# Maj), affichage du camembert, dépôt sur une part, fichier produit ; puis l'écran « Redimensionner »
+# (cadre tiré à la souris, largeur tapée). À lancer dans le conteneur
 # de développement ou sur un runner Ubuntu :
 #
 #   linux/scripts/docker.sh scripts/smoke-test.sh
@@ -8,7 +9,7 @@
 # Les captures d'écran et les journaux vont dans linux/dist/smoke/.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-OUT="$PWD/dist/smoke"
+OUT="$PWD/dist/${BERGAMOTE_TEST_OUT:-smoke}"
 WORK="$(mktemp -d)"
 rm -rf "$OUT" && mkdir -p "$OUT"
 
@@ -27,6 +28,20 @@ sleep 1
 convert -size 400x300 gradient:blue-yellow "$WORK/photo.png"
 mkdir -p "$WORK/files"
 convert -size 300x200 gradient:red-white "$WORK/files/scan.png"
+
+# Mises à jour : un GitHub de remplacement, sur cette machine, annonce une version 9.9.9 ; un
+# navigateur de remplacement note l'adresse qu'on lui demande d'ouvrir.
+mkdir -p "$WORK/github" "$WORK/data/applications" "$XDG_CONFIG_HOME"
+releases="https://github.com/LoanALLARD/Bergamote/releases"
+archive="bergamote-9.9.9-linux-$(uname -m).tar.gz"
+echo "{\"tag_name\":\"v9.9.9\",\"assets\":[{\"name\":\"$archive\",\"browser_download_url\":\"$releases/download/v9.9.9/$archive\"}]}" > "$WORK/github/latest.json"
+python3 -m http.server 8099 --bind 127.0.0.1 --directory "$WORK/github" >/dev/null 2> "$OUT/github.log" &
+github=$!
+for attempt in $(seq 1 50); do (: > /dev/tcp/127.0.0.1/8099) 2>/dev/null && break; sleep 0.1; done
+export BERGAMOTE_UPDATE_URL=http://127.0.0.1:8099/latest.json XDG_DATA_HOME="$WORK/data"
+printf '#!/bin/sh\necho "$1" > "%s"\n' "$OUT/opened-url.txt" > "$WORK/browser" && chmod +x "$WORK/browser"
+printf '[Desktop Entry]\nType=Application\nName=Browser\nExec=%s %%u\nMimeType=x-scheme-handler/https;\n' "$WORK/browser" > "$XDG_DATA_HOME/applications/browser.desktop"
+printf '[Default Applications]\nx-scheme-handler/https=browser.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
 
 dbus-run-session -- bash -s <<INNER
 "$BIN/bergamote" --background 2> "$OUT/bergamote.log" &
@@ -66,24 +81,31 @@ import -window root "$OUT/5-after.png"
 sleep 1.5
 xdotool search --name "Réglages de Bergamote" > "$OUT/settings-window.txt" || true
 import -window root "$OUT/6-settings.png"
+# Les clics sont repérés par rapport à la fenêtre des réglages : le gestionnaire de fenêtres la
+# place où il veut.
+settings=\$(head -n 1 "$OUT/settings-window.txt")
 
 # Cocher « Lancer Bergamote à l'ouverture de session » : l'entrée de démarrage est créée.
-xdotool mousemove 444 511 click 1
+xdotool mousemove --window "\$settings" 34 199 click 1
 sleep 0.5
 cp "$XDG_CONFIG_HOME/autostart/bergamote.desktop" "$OUT/autostart.desktop" 2>/dev/null || true
 
 # Passer la langue à « English » : la fenêtre se reconstruit en anglais.
-# (La fenêtre de réglages est centrée par le gestionnaire de fenêtres : la liste des langues est là.)
-xdotool mousemove 770 550 click 1
+xdotool mousemove --window "\$settings" 359 239 click 1
 sleep 0.6
 xdotool key Down Down Return
 sleep 1.2
 xdotool search --name "Bergamote Settings" > "$OUT/settings-english.txt" || true
 import -window root "$OUT/7-settings-english.png"
 
+# « Update to 9.9.9 » ouvre le téléchargement dans le navigateur.
+settings=\$(head -n 1 "$OUT/settings-english.txt")
+xdotool mousemove --window "\$settings" 380 310 click 1
+sleep 1
+
 # Second glisser, depuis un vrai gestionnaire de fichiers (PCManFM, une autre bibliothèque
-# d'interface que la nôtre), avec Ctrl : le camembert d'outils, puis la part « Anonymize » (à droite).
-# L'app est maintenant en anglais : le fichier produit porte le suffixe anglais.
+# d'interface que la nôtre), avec Ctrl : le camembert d'outils, puis la part « Resize » (à droite,
+# un peu vers le haut). L'app est maintenant en anglais.
 xdotool key alt+F4 # referme les réglages
 sleep 0.5
 pkill -f drag_source
@@ -101,13 +123,40 @@ sleep 0.3
 xdotool mousemove 645 398; sleep 0.2; xdotool mousemove 643 397
 sleep 0.8
 import -window root "$OUT/5b-tools-wheel.png"
-for step in \$(seq 1 11); do xdotool mousemove \$((643 + step * 10)) 397; sleep 0.03; done
+for step in \$(seq 1 11); do xdotool mousemove \$((643 + step * 10)) \$((397 - step * 3)); sleep 0.03; done
 sleep 0.4
 import -window root "$OUT/5c-tools-slice.png"
 xdotool mouseup 1
-sleep 2.5
+sleep 2
 pkill pcmanfm
 sleep 0.5
+
+# Pas de taille toute faite : l'écran « Resize » s'ouvre, avec l'image (300 × 200) et son cadre.
+# (Son titre contient des guillemets typographiques, que xdotool ne sait pas chercher : c'est la
+# seule fenêtre visible de l'app.)
+xdotool search --onlyvisible --class bergamote > "$OUT/editor-window.txt" || true
+editor=\$(head -n 1 "$OUT/editor-window.txt")
+import -window root "$OUT/5d-editor.png"
+eval "\$(xdotool getwindowgeometry --shell "\$editor")"
+# Tirer la poignée du bord droit jusqu'au milieu de l'image : le cadre garde la moitié gauche.
+# L'aperçu (560 × 360) est centré dans la fenêtre ; l'image y occupe 504 × 336.
+xdotool mousemove --window "\$editor" \$((WIDTH / 2 + 252)) 200
+sleep 0.2
+xdotool mousedown 1
+for step in \$(seq 1 12); do xdotool mousemove --window "\$editor" \$((WIDTH / 2 + 252 - step * 21)) 200; sleep 0.03; done
+sleep 0.2
+xdotool mouseup 1
+sleep 0.4
+import -window root "$OUT/5e-editor-frame.png"
+# Taper la largeur voulue (le champ a le clavier dès l'ouverture), puis valider.
+xdotool type 75
+sleep 0.5
+import -window root "$OUT/5f-editor-size.png"
+xdotool key Return
+sleep 1
+import -window root "$OUT/5g-editor-done.png"
+sleep 2
+xdotool search --onlyvisible --class bergamote > "$OUT/editor-after.txt" || true
 import -window root "$OUT/8-after.png"
 INNER
 
@@ -121,10 +170,18 @@ check "résultat : 1 fichier créé" "la conversion aboutit"
 if [ -s "$OUT/settings-window.txt" ]; then echo "ok    relancer l'app ouvre les réglages"; else echo "ÉCHEC pas de fenêtre de réglages"; status=1; fi
 if grep -q -- "--background" "$OUT/autostart.desktop" 2>/dev/null; then echo "ok    le réglage crée l'entrée de démarrage automatique"; else echo "ÉCHEC pas d'entrée de démarrage automatique"; status=1; fi
 if [ -s "$OUT/settings-english.txt" ]; then echo "ok    changer de langue s'applique tout de suite"; else echo "ÉCHEC la fenêtre n'est pas passée en anglais"; status=1; fi
+check "mise à jour : UpToDate ; proposée : 9.9.9" "la version annoncée par GitHub est détectée"
+if [ "$(cat "$OUT/opened-url.txt" 2>/dev/null)" = "$releases/download/v9.9.9/$archive" ]; then echo "ok    « Update to 9.9.9 » ouvre le téléchargement dans le navigateur"; else echo "ÉCHEC le bouton de mise à jour n'ouvre pas le téléchargement"; status=1; fi
+if [ "$(grep -c "GET" "$OUT/github.log")" = 1 ]; then echo "ok    une seule requête est partie"; else echo "ÉCHEC nombre de requêtes inattendu"; cat "$OUT/github.log"; status=1; fi
 check "geste : Tools" "depuis un gestionnaire de fichiers, Ctrl ouvre le camembert d'outils"
-check "action : strip_metadata" "le dépôt sur « Anonymize » lance l'action"
-if [ -s "$WORK/files/scan (no metadata).png" ]; then echo "ok    scan (no metadata).png est créé à côté de l'original, nommé en anglais"; else echo "ÉCHEC scan (no metadata).png absent"; ls "$WORK/files"; status=1; fi
+check "parts : compress, resize, strip_metadata" "le camembert d'outils propose de redimensionner"
+check "éditeur : resize pour 1 fichier" "le dépôt sur « Resize » ouvre l'écran de redimensionnement au lieu de convertir"
+if [ -s "$OUT/editor-window.txt" ]; then echo "ok    l'écran de redimensionnement est à l'écran"; else echo "ÉCHEC pas d'écran de redimensionnement"; status=1; fi
+check "action : resize \[75x100\]" "le cadre tiré à la souris et la largeur tapée donnent la taille attendue"
+check "résultat : 1 file created" "le résultat est annoncé en anglais"
+if [ "$(identify -format '%wx%h' "$WORK/files/scan (75x100).png" 2>/dev/null)" = "75x100" ]; then echo "ok    scan (75x100).png est créé à côté de l'original, recadré puis réduit"; else echo "ÉCHEC scan (75x100).png absent ou à la mauvaise taille"; ls "$WORK/files"; status=1; fi
+if [ ! -s "$OUT/editor-after.txt" ]; then echo "ok    l'écran se referme une fois le fichier créé"; else echo "ÉCHEC l'écran de redimensionnement est resté ouvert"; status=1; fi
 if [ -s "$WORK/photo.jpeg" ]; then echo "ok    photo.jpeg est créé à côté de l'original"; else echo "ÉCHEC photo.jpeg absent"; status=1; fi
 [ "$status" -eq 0 ] || { echo "--- journal ---"; cat "$OUT/bergamote.log" "$OUT/drag_source.log"; }
-pkill -f "$BIN/bergamote" 2>/dev/null; pkill Xvfb 2>/dev/null
+pkill -f "$BIN/bergamote" 2>/dev/null; pkill Xvfb 2>/dev/null; kill "$github" 2>/dev/null
 exit "$status"

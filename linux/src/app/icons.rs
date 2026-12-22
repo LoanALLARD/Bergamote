@@ -51,6 +51,13 @@ pub fn draw(context: &Context, name: &str, x: f64, y: f64) {
             }
             stroke(context);
         }
+        // Les deux équerres d'un outil de recadrage : la part ouvre l'écran où l'on recadre et
+        // choisit la taille.
+        "resize" => {
+            polyline(context, &[(-4.5, -8.0), (-4.5, 4.5), (8.0, 4.5)]);
+            polyline(context, &[(-8.0, -4.5), (4.5, -4.5), (4.5, 8.0)]);
+            stroke(context);
+        }
         "anonymize" => {
             context.move_to(-8.0, 0.0);
             context.curve_to(-4.0, -6.5, 4.0, -6.5, 8.0, 0.0);

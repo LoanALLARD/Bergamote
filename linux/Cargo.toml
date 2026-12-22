@@ -40,3 +40,4 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_6"] }
 gdk-x11 = { package = "gdk4-x11", version = "0.11" }
 x11rb = { version = "0.14", features = ["randr", "shape"] }
 ksni = { version = "0.3", features = ["blocking"] }
+ureq = "3"

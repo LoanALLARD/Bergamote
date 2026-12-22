@@ -13,8 +13,9 @@ mod text;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use bergamote_core::catalog::{self, Action, Category, Operation, Platform};
+use bergamote_core::catalog::{self, Action, Category, Choice, Operation, Platform};
 use bergamote_core::i18n::{self, Language};
+use bergamote_core::sizing::{self, Edit};
 use bergamote_core::naming;
 
 pub use ocr::Tesseract;
@@ -41,7 +42,7 @@ pub type Result<T> = std::result::Result<T, ConvertError>;
 /// Ce que l'app sait faire, déclaré au cœur : il ne propose que ces parts.
 pub fn abilities(has_ocr: bool) -> Platform {
     let formats: Vec<String> = IMAGE_FORMATS.iter().map(|f| f.to_string()).collect();
-    let mut capabilities = vec!["convert_images", "render_pages", "extract_text", "compress", "strip_metadata", "merge_pdf"];
+    let mut capabilities = vec!["convert_images", "render_pages", "extract_text", "compress", "resize", "strip_metadata", "merge_pdf"];
     if has_ocr {
         capabilities.extend(["ocr", "make_searchable"]);
     }
@@ -79,9 +80,19 @@ impl Default for Converter {
 }
 
 impl Converter {
-    /// Exécute l'action et renvoie les fichiers créés. Une compression qui ne gagne rien ne
-    /// produit pas de fichier.
+    /// Exécute l'action, avec son choix par défaut si elle en propose, et renvoie les fichiers créés.
     pub fn perform(&self, action: &Action, paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+        self.perform_with(action, None, None, paths)
+    }
+
+    /// Exécute l'action et renvoie les fichiers créés. `choice` est le choix du sous-anneau
+    /// (niveau de compression) ; sans lui, celui par défaut de l'action. `edit` : les réglages de
+    /// l'écran « Redimensionner ». Une compression qui ne gagne rien ne produit pas de fichier, pas
+    /// plus qu'une image que les réglages laisseraient telle quelle.
+    pub fn perform_with(&self, action: &Action, choice: Option<&Choice>, edit: Option<&Edit>, paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+        let choice = choice.or_else(|| action.choice(None));
+        let edit = edit.copied().unwrap_or(Edit::NONE);
+        let kept = |results: Vec<Result<Option<PathBuf>>>| Ok(results.into_iter().collect::<Result<Vec<_>>>()?.into_iter().flatten().collect());
         if let Some(folder) = &self.output_dir {
             std::fs::create_dir_all(folder).map_err(|_| self.error("error.write_failed", &[("name", &folder.to_string_lossy())]))?;
         }
@@ -96,7 +107,8 @@ impl Converter {
                 Ok(outputs)
             }
             Operation::ExtractText => paths.iter().map(|path| self.extract_text(path)).collect(),
-            Operation::Compress => Ok(paths.iter().map(|path| self.compress(path)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect()),
+            Operation::Compress => kept(paths.iter().map(|path| self.compress(path, choice)).collect()),
+            Operation::Resize => kept(paths.iter().map(|path| self.resize(path, &edit)).collect()),
             Operation::StripMetadata => paths.iter().map(|path| self.strip_metadata(path)).collect(),
             Operation::MergePdf => Ok(vec![self.merge_into_pdf(paths)?]),
             Operation::MakeSearchable => paths.iter().map(|path| self.make_searchable(path)).collect(),
@@ -113,15 +125,50 @@ impl Converter {
         Ok(output)
     }
 
-    /// Réduit à 2560 px au plus et réencode (JPEG, ou PNG s'il y a de la transparence).
-    pub fn compress(&self, path: &Path) -> Result<Option<PathBuf>> {
+    /// Recadre l'image sur le cadre choisi puis la ramène à la taille saisie, sans jamais
+    /// l'agrandir, dans son format d'origine. L'orientation est appliquée aux pixels.
+    pub fn resize(&self, path: &Path, edit: &Edit) -> Result<Option<PathBuf>> {
+        let image = self.load_image(path)?;
+        let Some(plan) = sizing::plan(image.width(), image.height(), edit).filter(|plan| plan.changes(image.width(), image.height())) else {
+            return Ok(None);
+        };
+        let kept = image.crop_imm(plan.x, plan.y, plan.crop_width, plan.crop_height);
+        let result = if (plan.width, plan.height) == (plan.crop_width, plan.crop_height) { kept } else { images::scale(&kept, plan.width, plan.height) };
+        self.save_like_source(&result, path, &plan.suffix()).map(Some)
+    }
+
+    /// L'image à l'endroit, réduite pour l'aperçu de l'écran « Redimensionner », avec sa taille
+    /// réelle en pixels.
+    pub fn preview(&self, path: &Path, max_pixel_size: u32) -> Result<(image::RgbaImage, u32, u32)> {
+        let image = self.load_image(path)?;
+        let (width, height) = (image.width(), image.height());
+        Ok((images::fit(image, max_pixel_size).to_rgba8(), width, height))
+    }
+
+    /// Écrit l'image dans le format de l'original quand l'app sait l'écrire, avec la même
+    /// extension (« .jpg », « .tif ») ; sinon en PNG s'il y a de la transparence, en JPEG autrement.
+    fn save_like_source(&self, image: &image::DynamicImage, path: &Path, suffix: &str) -> Result<PathBuf> {
+        let original = catalog::input_for_extension(&extension(path)).format;
+        let kept = IMAGE_FORMATS.contains(&original.as_str());
+        let format = if kept { original.as_str() } else if image.color().has_alpha() { "png" } else { "jpeg" };
+        let same_extension = extension(path);
+        let output = self.output(path, suffix, if kept { &same_extension } else { format });
+        self.save_image(image, &output, format, self.image_quality)?;
+        Ok(output)
+    }
+
+    /// Réduit à 2560 px au plus et réencode (JPEG, ou PNG s'il y a de la transparence) ; un niveau
+    /// de compression choisi dans le sous-anneau fixe une autre taille et une autre qualité.
+    pub fn compress(&self, path: &Path, choice: Option<&Choice>) -> Result<Option<PathBuf>> {
         if category(path) == Category::Pdf {
             return Err(self.unavailable(i18n::tr(self.language, "action.compress")));
         }
-        let image = images::fit(self.load_image(path)?, self.compression_max_pixel_size);
+        let max_side = choice.and_then(|c| c.max_side).unwrap_or(self.compression_max_pixel_size);
+        let quality = choice.and_then(|c| c.quality).map_or(self.compression_quality, |q| q.clamp(1, 100) as u8);
+        let image = images::fit(self.load_image(path)?, max_side);
         let format = if image.color().has_alpha() { "png" } else { "jpeg" };
-        let output = self.output(path, self.suffix("suffix.compressed"), format);
-        self.save_image(&image, &output, format, self.compression_quality)?;
+        let output = self.output(path, choice.map_or(self.suffix("suffix.compressed"), |c| &c.suffix), format);
+        self.save_image(&image, &output, format, quality)?;
         if file_size(&output) >= file_size(path) {
             let _ = std::fs::remove_file(&output);
             return Ok(None);

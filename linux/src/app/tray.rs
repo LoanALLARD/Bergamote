@@ -1,5 +1,5 @@
-//! L'icône de la zone de notification (StatusNotifierItem) : interrupteur, rappel du geste,
-//! dernier résultat, réglages. Sur un bureau sans zone de notification, l'app reste pilotable en
+//! L'icône de la zone de notification (StatusNotifierItem) : mise à jour s'il y en a une,
+//! interrupteur, rappel du geste, dernier résultat, réglages. Sur un bureau sans zone de notification, l'app reste pilotable en
 //! la relançant : ses réglages s'ouvrent.
 
 use std::sync::mpsc::Sender;
@@ -12,12 +12,16 @@ use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 pub enum TrayEvent {
     ToggleEnabled,
     OpenSettings,
+    /// Télécharger la version proposée.
+    Update,
     Quit,
 }
 
 /// Contenu du menu, préparé sur le fil de l'interface dans la langue courante.
 #[derive(Clone, Debug, Default)]
 pub struct TrayContent {
+    /// « Mettre à jour vers 0.2.0 », s'il y a une version à proposer.
+    pub update: Option<String>,
     pub enabled: bool,
     pub enable: String,
     pub hint: String,
@@ -66,7 +70,11 @@ impl ksni::Tray for Icon {
         let send = |label: &str, event: TrayEvent| -> MenuItem<Self> {
             StandardItem { label: label.to_owned(), activate: Box::new(move |icon: &mut Self| icon.send(event)), ..Default::default() }.into()
         };
-        let mut items = vec![
+        let mut items = Vec::new();
+        if let Some(update) = &self.content.update {
+            items.extend([send(update, TrayEvent::Update), MenuItem::Separator]);
+        }
+        items.extend([
             CheckmarkItem {
                 label: self.content.enable.clone(),
                 checked: self.content.enabled,
@@ -78,7 +86,7 @@ impl ksni::Tray for Icon {
             note(&self.content.hint),
             note(&self.content.convert_hint),
             note(&self.content.tools_hint),
-        ];
+        ]);
         if let Some(result) = &self.content.last_result {
             items.push(note(result));
         }

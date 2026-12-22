@@ -6,26 +6,30 @@ using Forms = System.Windows.Forms;
 namespace Bergamote.Desktop;
 
 /// <summary>
-/// L'icône de la zone de notification : rappel du geste, interrupteur, dernier résultat,
-/// réglages. C'est la seule présence de l'app à l'écran.
+/// L'icône de la zone de notification : mise à jour s'il y en a une, interrupteur, rappel du
+/// geste, dernier résultat, réglages. C'est la seule présence de l'app à l'écran.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
     private readonly AppSettings settings;
+    private readonly UpdateChecker updates;
     private readonly Forms.NotifyIcon icon;
     private readonly Forms.ToolStripMenuItem enabledItem;
     private readonly Forms.ToolStripMenuItem conversionHint = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem toolsHint = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem resultItem = new() { Enabled = false, Visible = false };
     private readonly Forms.ToolStripMenuItem hintItem = new() { Enabled = false };
+    private readonly Forms.ToolStripMenuItem updateItem = new() { Visible = false };
     private readonly Forms.ToolStripMenuItem settingsItem = new();
     private readonly Forms.ToolStripMenuItem quitItem = new();
     private string? lastResult;
     private readonly Drawing.Icon image;
 
-    public TrayIcon(AppSettings settings, WheelController controller, Action openSettings, Action quit)
+    public TrayIcon(AppSettings settings, WheelController controller, UpdateChecker updates, Action openSettings, Action quit)
     {
         this.settings = settings;
+        this.updates = updates;
+        updateItem.Click += (_, _) => UpdateSource.Open(updates);
         enabledItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = settings.Enabled };
         settingsItem.Click += (_, _) => openSettings();
         quitItem.Click += (_, _) => quit();
@@ -42,6 +46,7 @@ internal sealed class TrayIcon : IDisposable
         menu.Items.AddRange(
         [
             title,
+            updateItem,
             enabledItem,
             new Forms.ToolStripSeparator(),
             hintItem,
@@ -58,6 +63,7 @@ internal sealed class TrayIcon : IDisposable
         icon.DoubleClick += (_, _) => openSettings();
 
         settings.Changed += Refresh;
+        updates.Changed += Refresh;
         controller.ResultChanged += result =>
         {
             lastResult = result;
@@ -83,6 +89,8 @@ internal sealed class TrayIcon : IDisposable
         toolsHint.Text = "    " + AppLanguage.Text("menu.tools_hint", ("key", GlobalInput.Name(settings.ToolsKey)));
         resultItem.Text = AppLanguage.Text("menu.last_result", ("result", lastResult ?? ""));
         resultItem.Visible = lastResult is not null;
+        updateItem.Visible = updates.Available is not null;
+        updateItem.Text = AppLanguage.Text("update.action", ("version", updates.Available?.Version ?? ""));
         settingsItem.Text = AppLanguage.Text("menu.settings");
         quitItem.Text = AppLanguage.Text("menu.quit");
     }

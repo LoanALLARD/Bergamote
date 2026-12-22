@@ -1,5 +1,6 @@
 //! Le camembert : des parts en anneau autour d'un centre qui résume les fichiers. C'est aussi la
-//! cible du dépôt : la part visée suit le curseur, et lâcher les fichiers lance l'action.
+//! cible du dépôt : la part visée suit le curseur, et lâcher les fichiers lance l'action. Une part
+//! qui propose des choix (niveaux de compression) ouvre un second anneau quand on la survole.
 //!
 //! Les fichiers d'un glisser ne sont lisibles qu'une fois le curseur sur notre fenêtre : elle
 //! s'ouvre donc d'abord invisible sous le curseur (`Pending`), puis se dessine dès que le glisser
@@ -11,20 +12,25 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use bergamote_core::catalog::Action;
+use bergamote_core::catalog::{Action, Choice};
 use bergamote_core::detector::WheelKind;
+use bergamote_core::geometry::{self, Hit};
 use bergamote_core::i18n::{self, Language};
-use bergamote_core::{geometry, summary};
+use bergamote_core::summary;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
 
 use super::icons;
 use super::x11::X11;
 
-pub const DIAMETER: i32 = 340;
+/// Côté de la fenêtre : le disque, plus la place du sous-anneau tout autour.
+pub const DIAMETER: i32 = 464;
 const OUTER_RADIUS: f64 = 160.0;
 const INNER_RADIUS: f64 = 62.0;
+/// Bord extérieur du sous-anneau des choix.
+const SUB_OUTER_RADIUS: f64 = 222.0;
 const LABEL_WIDTH: i32 = 96;
+const CHOICE_WIDTH: i32 = 60;
 const CENTRE_WIDTH: i32 = 98;
 /// Décalage vertical de l'icône et du titre autour du milieu de l'étiquette.
 const ICON_OFFSET: f64 = 9.0;
@@ -46,7 +52,8 @@ pub enum Event {
     FilesEntered(Vec<PathBuf>),
     /// Le curseur vient de passer sur une part.
     SliceEntered,
-    Dropped(Action, Vec<PathBuf>),
+    /// Les fichiers sont lâchés sur une part, avec le choix de son sous-anneau s'il y en a un.
+    Dropped(Box<(Action, Option<Choice>)>, Vec<PathBuf>),
 }
 
 type Handler = Rc<dyn Fn(Event)>;
@@ -57,10 +64,21 @@ struct Data {
     language: Language,
     files: Option<Vec<PathBuf>>,
     actions: Vec<Action>,
-    highlighted: Option<usize>,
+    /// Part visée, et choix visé dans son sous-anneau.
+    highlighted: Hit,
     message: String,
     summary: String,
     xid: Option<u32>,
+    /// Rayon du disque découpé dans la fenêtre, sans compositeur.
+    shaped: Option<f64>,
+}
+
+impl Data {
+    /// La part visée, si elle ouvre un sous-anneau de choix.
+    fn expanded(&self) -> Option<(usize, &Action)> {
+        let index = self.highlighted.slice.filter(|_| self.state == State::Ready)?;
+        self.actions.get(index).filter(|action| !action.options.is_empty()).map(|action| (index, action))
+    }
 }
 
 pub struct Wheel {
@@ -104,10 +122,11 @@ impl Wheel {
                 language: i18n::current(),
                 files: None,
                 actions: Vec::new(),
-                highlighted: None,
+                highlighted: Hit::default(),
                 message: String::new(),
                 summary: String::new(),
                 xid: None,
+                shaped: None,
             }),
             handler: RefCell::new(None),
         });
@@ -153,7 +172,7 @@ impl Wheel {
             let mut data = self.data.borrow_mut();
             data.kind = kind;
             data.actions.clear();
-            data.highlighted = None;
+            data.highlighted = Hit::default();
             data.state = State::Pending;
         }
         self.render();
@@ -165,7 +184,7 @@ impl Wheel {
             let mut data = self.data.borrow_mut();
             data.kind = kind;
             data.actions = actions;
-            data.highlighted = None;
+            data.highlighted = Hit::default();
             data.state = State::Ready;
         }
         self.render();
@@ -179,7 +198,7 @@ impl Wheel {
             let mut data = self.data.borrow_mut();
             data.state = state;
             data.message = message.to_owned();
-            data.highlighted = None;
+            data.highlighted = Hit::default();
         }
         self.render();
     }
@@ -190,7 +209,7 @@ impl Wheel {
         data.state = State::Hidden;
         data.files = None;
         data.actions.clear();
-        data.highlighted = None;
+        data.highlighted = Hit::default();
     }
 
     // MARK: Position
@@ -219,11 +238,23 @@ impl Wheel {
         let surface = self.window.surface()?.downcast::<gdk_x11::X11Surface>().ok()?;
         let xid = surface.xid() as u32;
         self.x11.make_overlay(xid);
-        if !self.composited {
-            self.x11.shape_disc(xid, DIAMETER * self.window.scale_factor().max(1));
-        }
         self.data.borrow_mut().xid = Some(xid);
+        self.reshape();
         Some(xid)
+    }
+
+    /// Sans compositeur, la fenêtre est découpée autour de ce qui est dessiné : le disque seul,
+    /// ou le disque élargi au sous-anneau quand une part l'ouvre.
+    fn reshape(&self) {
+        if self.composited {
+            return;
+        }
+        let mut data = self.data.borrow_mut();
+        let radius = if data.expanded().is_some() { SUB_OUTER_RADIUS } else { OUTER_RADIUS };
+        let Some(xid) = data.xid.filter(|_| data.shaped != Some(radius)) else { return };
+        data.shaped = Some(radius);
+        let scale = self.window.scale_factor().max(1);
+        self.x11.shape_disc(xid, DIAMETER * scale, radius * f64::from(scale));
     }
 
     // MARK: Dépôt
@@ -246,7 +277,7 @@ impl Wheel {
         let weak = Rc::downgrade(self);
         target.connect_leave(move |_| {
             if let Some(wheel) = weak.upgrade() {
-                wheel.highlight(None);
+                wheel.highlight(Hit::default());
             }
         });
         let weak = Rc::downgrade(self);
@@ -258,12 +289,12 @@ impl Wheel {
     fn drag_moved(&self, target: &gtk::DropTarget, x: f64, y: f64) -> gdk::DragAction {
         self.read_files(target);
         let state = self.state();
-        let slice = if state == State::Ready { self.slice_at(x, y) } else { None };
-        self.highlight(slice);
+        let hit = if state == State::Ready { self.hit_at(x, y) } else { Hit::default() };
+        self.highlight(hit);
         match state {
             // Pas encore de parts : on accepte, le temps que les fichiers soient lus.
             State::Pending => gdk::DragAction::COPY,
-            State::Ready if slice.is_some() => gdk::DragAction::COPY,
+            State::Ready if hit.slice.is_some() => gdk::DragAction::COPY,
             _ => gdk::DragAction::empty(),
         }
     }
@@ -290,27 +321,32 @@ impl Wheel {
         if self.state() != State::Ready {
             return false;
         }
-        let (Some(index), Some(files)) = (self.slice_at(x, y), files_of(value).or_else(|| self.files())) else { return false };
+        let hit = self.hit_at(x, y);
+        let (Some(index), Some(files)) = (hit.slice, files_of(value).or_else(|| self.files())) else { return false };
         let Some(action) = self.data.borrow().actions.get(index).cloned() else { return false };
         if files.is_empty() {
             return false;
         }
-        self.emit(Event::Dropped(action, files));
+        let choice = action.choice(hit.option).cloned();
+        self.emit(Event::Dropped(Box::new((action, choice)), files));
         true
     }
 
-    fn slice_at(&self, x: f64, y: f64) -> Option<usize> {
+    /// Part et choix sous un point de la fenêtre.
+    fn hit_at(&self, x: f64, y: f64) -> Hit {
         let centre = f64::from(DIAMETER) / 2.0;
-        geometry::slice_at(x - centre, centre - y, self.data.borrow().actions.len(), INNER_RADIUS, OUTER_RADIUS)
+        let data = self.data.borrow();
+        let expanded = data.expanded().map(|(index, action)| (index, action.options.len()));
+        geometry::hit(x - centre, centre - y, data.actions.len(), INNER_RADIUS, OUTER_RADIUS, SUB_OUTER_RADIUS, expanded)
     }
 
-    fn highlight(&self, slice: Option<usize>) {
-        if self.data.borrow().highlighted == slice {
+    fn highlight(&self, hit: Hit) {
+        if self.data.borrow().highlighted == hit {
             return;
         }
-        self.data.borrow_mut().highlighted = slice;
+        self.data.borrow_mut().highlighted = hit;
         self.render();
-        if slice.is_some() {
+        if hit.slice.is_some() {
             self.emit(Event::SliceEntered);
         }
     }
@@ -336,11 +372,18 @@ impl Wheel {
             for (index, action) in data.actions.iter().enumerate() {
                 let (x, y) = slice_anchor(index, count);
                 // L'icône est dessinée avec les parts ; le titre vient juste en dessous.
-                self.place(&slice_title(action, data.highlighted == Some(index)), LABEL_WIDTH, x, y + TITLE_OFFSET);
+                self.place(&title(&action.title, data.highlighted.slice == Some(index)), LABEL_WIDTH, x, y + TITLE_OFFSET);
+            }
+            if let Some((parent, action)) = data.expanded() {
+                for (option, choice) in action.options.iter().enumerate() {
+                    let (x, y) = choice_anchor(parent, count, option, action.options.len());
+                    self.place(&title(&choice.title, data.highlighted.option == Some(option)), CHOICE_WIDTH, x, y);
+                }
             }
             self.place(&centre_label(&data), CENTRE_WIDTH, centre, centre);
         }
         drop(data);
+        self.reshape();
         self.area.queue_draw();
     }
 
@@ -357,6 +400,17 @@ impl Wheel {
         if matches!(data.state, State::Pending | State::Hidden) {
             return;
         }
+        let count = data.actions.len();
+        if let Some((parent, action)) = data.expanded() {
+            if !self.composited {
+                // La fenêtre est découpée jusqu'au bord du sous-anneau : un fond uni la remplit.
+                context.arc(centre, centre, SUB_OUTER_RADIUS, 0.0, 2.0 * PI);
+                context.set_source_rgb(0.09, 0.09, 0.09);
+                let _ = context.fill();
+            }
+            draw_choices(context, parent, count, action, data.highlighted.option);
+        }
+
         // Disque de fond, sombre et translucide, avec un liseré.
         context.arc(centre, centre, OUTER_RADIUS, 0.0, 2.0 * PI);
         context.set_source_rgba(0.125, 0.125, 0.125, 0.92);
@@ -365,10 +419,9 @@ impl Wheel {
         context.set_line_width(1.0);
         let _ = context.stroke();
 
-        let count = data.actions.len();
         for index in 0..count {
             slice_path(context, index, count, INNER_RADIUS + 6.0, OUTER_RADIUS - 6.0);
-            if data.highlighted == Some(index) {
+            if data.highlighted.slice == Some(index) {
                 context.set_source_rgba(0.184, 0.435, 0.839, 0.95);
             } else {
                 context.set_source_rgba(1.0, 1.0, 1.0, 0.08);
@@ -377,7 +430,7 @@ impl Wheel {
         }
         for (index, action) in data.actions.iter().enumerate() {
             let (x, y) = slice_anchor(index, count);
-            let alpha = if data.highlighted == Some(index) { 1.0 } else { 0.86 };
+            let alpha = if data.highlighted.slice == Some(index) { 1.0 } else { 0.86 };
             context.set_source_rgba(1.0, 1.0, 1.0, alpha);
             icons::draw(context, &action.icon, x, y - ICON_OFFSET);
         }
@@ -388,12 +441,49 @@ impl Wheel {
     }
 }
 
-/// Secteur d'anneau, part 0 centrée en haut puis sens horaire. Cairo mesure ses angles depuis
-/// l'axe des x : un quart de tour de décalage.
+/// Le sous-anneau d'une part : ses choix, posés sur un fond qui prolonge le disque. Le choix par
+/// défaut (celui d'un dépôt sur la part elle-même) est teinté tant qu'aucun autre n'est visé.
+fn draw_choices(context: &cairo::Context, parent: usize, count: usize, action: &Action, highlighted: Option<usize>) {
+    let options = action.options.len();
+    let width = geometry::option_width(count, options);
+    let first = geometry::option_center_angle(parent, count, 0, options) - width / 2.0;
+    let span = width * options as f64;
+    // Un peu de marge de chaque côté, sauf si les choix font déjà le tour.
+    let margin = (0.04_f64).min((2.0 * PI - span) / 2.0);
+    sector_path(context, first - margin, first + span + margin, OUTER_RADIUS - 1.0, SUB_OUTER_RADIUS);
+    context.set_source_rgba(0.125, 0.125, 0.125, 0.92);
+    let _ = context.fill_preserve();
+    context.set_source_rgba(1.0, 1.0, 1.0, 0.35);
+    context.set_line_width(1.0);
+    let _ = context.stroke();
+    for option in 0..options {
+        let start = first + width * option as f64;
+        sector_path(context, start + 0.02, start + width - 0.02, OUTER_RADIUS + 5.0, SUB_OUTER_RADIUS - 6.0);
+        if highlighted == Some(option) {
+            context.set_source_rgba(0.184, 0.435, 0.839, 0.95);
+        } else if highlighted.is_none() && option == action.default_option {
+            context.set_source_rgba(0.184, 0.435, 0.839, 0.35);
+        } else {
+            context.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+        }
+        let _ = context.fill();
+    }
+}
+
+/// Part du camembert : la part 0 est centrée en haut, puis sens horaire.
 fn slice_path(context: &cairo::Context, index: usize, count: usize, inner: f64, outer: f64) {
+    let width = 2.0 * PI / count.max(1) as f64;
+    let gap = if count > 1 { 0.025 } else { 0.0 };
+    let start = geometry::center_angle(index, count) - width / 2.0 + gap;
+    sector_path(context, start, start + width - 2.0 * gap, inner, outer);
+}
+
+/// Secteur d'anneau entre deux angles, en radians depuis le haut, sens horaire. Cairo mesure ses
+/// angles depuis l'axe des x : un quart de tour de décalage.
+fn sector_path(context: &cairo::Context, start: f64, end: f64, inner: f64, outer: f64) {
     let centre = f64::from(DIAMETER) / 2.0;
     context.new_path();
-    if count <= 1 {
+    if end - start >= 2.0 * PI - 1e-6 {
         context.arc(centre, centre, outer, 0.0, 2.0 * PI);
         context.close_path();
         context.new_sub_path();
@@ -401,12 +491,8 @@ fn slice_path(context: &cairo::Context, index: usize, count: usize, inner: f64, 
         context.close_path();
         return;
     }
-    let width = 2.0 * PI / count as f64;
-    let gap = 0.025;
-    let start = geometry::center_angle(index, count) - width / 2.0 + gap - FRAC_PI_2;
-    let end = start + width - 2.0 * gap;
-    context.arc(centre, centre, outer, start, end);
-    context.arc_negative(centre, centre, inner, end, start);
+    context.arc(centre, centre, outer, start - FRAC_PI_2, end - FRAC_PI_2);
+    context.arc_negative(centre, centre, inner, end - FRAC_PI_2, start - FRAC_PI_2);
     context.close_path();
 }
 
@@ -418,13 +504,22 @@ fn slice_anchor(index: usize, count: usize) -> (f64, f64) {
     (centre + angle.sin() * radius, centre - angle.cos() * radius)
 }
 
-fn slice_title(action: &Action, lit: bool) -> gtk::Box {
+/// Milieu de l'étiquette d'un choix du sous-anneau.
+fn choice_anchor(parent: usize, count: usize, option: usize, options: usize) -> (f64, f64) {
+    let centre = f64::from(DIAMETER) / 2.0;
+    let angle = geometry::option_center_angle(parent, count, option, options);
+    let radius = (OUTER_RADIUS + SUB_OUTER_RADIUS) / 2.0;
+    (centre + angle.sin() * radius, centre - angle.cos() * radius)
+}
+
+/// Titre d'une part ou d'un choix, en capitales.
+fn title(text: &str, lit: bool) -> gtk::Box {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.add_css_class("slice");
     if lit {
         column.add_css_class("lit");
     }
-    let title = gtk::Label::new(Some(&action.title.to_uppercase()));
+    let title = gtk::Label::new(Some(&text.to_uppercase()));
     title.add_css_class("slice-title");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     column.append(&title);

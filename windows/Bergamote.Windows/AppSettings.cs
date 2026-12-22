@@ -6,7 +6,7 @@ using Microsoft.Win32;
 namespace Bergamote.Desktop;
 
 /// <summary>Réglages, enregistrés dans %APPDATA%\Bergamote\settings.json.</summary>
-internal sealed class AppSettings
+internal sealed class AppSettings : IUpdateMemory
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "Bergamote";
@@ -17,6 +17,11 @@ internal sealed class AppSettings
     public bool Sound { get; set; } = true;
     /// <summary>system, fr ou en.</summary>
     public string Language { get; set; } = AppLanguage.SystemPreference;
+
+    /// <summary>Vérifier les mises à jour une fois par jour.</summary>
+    public bool CheckUpdates { get; set; } = true;
+    public long LastUpdateCheck { get; set; }
+    public AppUpdate? OfferedUpdate { get; set; }
 
     /// <summary>Vrai au tout premier lancement (pas encore de fichier de réglages).</summary>
     [JsonIgnore]
@@ -54,6 +59,13 @@ internal sealed class AppSettings
 
     public void Save()
     {
+        Remember();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Enregistre sans rien signaler : ce que la vérification des mises à jour retient n'est pas un réglage.</summary>
+    public void Remember()
+    {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
@@ -63,7 +75,6 @@ internal sealed class AppSettings
         {
             ErrorLog.Write(error);
         }
-        Changed?.Invoke();
     }
 
     /// <summary>Lancement à l'ouverture de session (clé Run de l'utilisateur).</summary>

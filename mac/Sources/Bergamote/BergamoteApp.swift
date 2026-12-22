@@ -17,14 +17,14 @@ struct BergamoteApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarPanel(model: appDelegate.radialMenu.model)
+            MenuBarPanel(model: appDelegate.radialMenu.model, updates: appDelegate.updates)
         } label: {
             Image(nsImage: BrandMark.menuBarImage)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView()
+            SettingsView(updates: appDelegate.updates)
                 .environment(appDelegate.folderAccess)
         }
     }
@@ -34,6 +34,7 @@ struct BergamoteApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let folderAccess = FolderAccessStore()
+    let updates = UpdateChecker()
     private(set) lazy var radialMenu = RadialMenuController(folderAccess: folderAccess)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Pas d'icône dans le Dock, y compris avec `swift run` (binaire sans Info.plist).
         NSApp.setActivationPolicy(.accessory)
         radialMenu.startMonitoring()
+        updates.start()
         Logger.wheel.notice("Langue : \(Localization.current, privacy: .public) ; ouverture de session : \(String(describing: SMAppService.mainApp.status.rawValue), privacy: .public)")
     }
 }

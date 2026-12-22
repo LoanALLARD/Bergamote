@@ -2,9 +2,11 @@ import AppKit
 import BergamoteKit
 import SwiftUI
 
-/// Le panneau de l'icône de la barre des menus : rappel du geste, dernier résultat, réglages.
+/// Le panneau de l'icône de la barre des menus : mise à jour s'il y en a une, rappel du geste,
+/// dernier résultat, réglages.
 struct MenuBarPanel: View {
     let model: RadialMenuModel
+    let updates: UpdateChecker
     @Environment(\.openSettings) private var openSettings
     @AppStorage(RadialMenuController.enabledKey) private var isEnabled = true
     @AppStorage(RadialMenuController.conversionModifierKey) private var conversionModifier = WheelModifier.shift.rawValue
@@ -22,6 +24,15 @@ struct MenuBarPanel: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()
+            }
+
+            if let update = updates.available {
+                Button { updates.openDownload() } label: {
+                    Label(L("update.action", ["version": update.version]), systemImage: "arrow.down.circle.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .help(L("update.help_mac"))
             }
 
             VStack(alignment: .leading, spacing: 6) {

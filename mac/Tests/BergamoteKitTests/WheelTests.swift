@@ -102,8 +102,65 @@ struct WheelTests {
 
     @Test func toolsWheelAdaptsToInputs() {
         let forImages = FileActionCatalog.actions(for: .tools, inputs: [.png, .jpeg]).map(\.operation)
-        #expect(forImages == [.compress, .stripMetadata, .makeSearchable, .mergeIntoPDF, .extractText])
+        #expect(forImages == [.compress, .resize, .stripMetadata, .makeSearchable, .mergeIntoPDF, .extractText])
         let forText = FileActionCatalog.actions(for: .tools, inputs: [.plainText]).map(\.operation)
         #expect(forText == [.extractText])
+    }
+
+    @Test func someSlicesOfferChoices() throws {
+        let tools = FileActionCatalog.actions(for: .tools, inputs: [.jpeg])
+        let compress = try #require(tools.first { $0.operation == .compress })
+        #expect(compress.options.map(\.id) == ["light", "medium", "strong"])
+        #expect(compress.choice(nil)?.id == "medium" && compress.choice(nil)?.quality == 60)
+        #expect(compress.choice(2)?.maxSide == 1600)
+        #expect(compress.choice(7) == nil)
+        // « Redimensionner » n'a pas de choix tout faits : la part ouvre un écran.
+        let resize = try #require(tools.first { $0.operation == .resize })
+        #expect(resize.options.isEmpty && resize.choice(nil) == nil)
+        // Un PDF : pas de niveaux, ni de redimensionnement.
+        let forPDF = FileActionCatalog.actions(for: .tools, inputs: [.pdf])
+        #expect(forPDF.allSatisfy { $0.options.isEmpty && $0.operation != .resize })
+    }
+
+    @Test func resizeScreenGeometry() {
+        #expect(ImageEdit.ratios == [[1, 1], [4, 3], [3, 2], [16, 9]])
+        let square = ImageEdit.frame(ratio: [1, 1], width: 4000, height: 3000)
+        #expect(square == CGRect(x: 0.125, y: 0, width: 0.75, height: 1))
+        #expect(ImageEdit.frame(ratio: nil, width: 4000, height: 3000) == ImageEdit.fullFrame)
+
+        let tolerance = CGSize(width: 0.02, height: 0.02)
+        #expect(ImageEdit.handle(at: CGPoint(x: 0.5, y: 0.5), frame: square, tolerance: tolerance) == .move)
+        #expect(ImageEdit.handle(at: CGPoint(x: 0.875, y: 1), frame: square, tolerance: tolerance) == .bottomRight)
+        #expect(ImageEdit.handle(at: CGPoint(x: 0.13, y: 0.5), frame: square, tolerance: tolerance) == .left)
+        #expect(ImageEdit.handle(at: CGPoint(x: 0.05, y: 0.5), frame: square, tolerance: tolerance) == nil)
+
+        // Le coin en bas à droite tiré vers le haut : le carré rétrécit depuis son coin opposé.
+        let smaller = ImageEdit.drag(.bottomRight, by: CGSize(width: 0, height: -0.5), from: square, ratio: [1, 1], width: 4000, height: 3000)
+        #expect(smaller == CGRect(x: 0.125, y: 0, width: 0.375, height: 0.5))
+        // Cadre libre : un bord seul, arrêté au bord de l'image.
+        let wider = ImageEdit.drag(.left, by: CGSize(width: -1, height: 0), from: square, ratio: nil, width: 4000, height: 3000)
+        #expect(wider == CGRect(x: 0, y: 0, width: 0.875, height: 1))
+
+        let plan = ImageEdit(frame: square, ratio: [1, 1], side: .height, value: 1000).plan(width: 4000, height: 3000)
+        #expect(plan.crop == CGRect(x: 500, y: 0, width: 3000, height: 3000))
+        #expect(plan.width == 1000 && plan.height == 1000 && plan.changes && plan.suffix == " (1000x1000)")
+        // Rien de changé, ou une taille plus grande que l'image : rien à créer.
+        #expect(!ImageEdit().plan(width: 4000, height: 3000).changes)
+        let larger = ImageEdit(value: 9000).plan(width: 4000, height: 3000)
+        #expect(!larger.changes && larger.width == 4000 && larger.height == 3000)
+    }
+
+    @Test func subRingGeometry() {
+        let hit = { (x: CGFloat, y: CGFloat, expanded: (slice: Int, options: Int)?) in
+            WheelGeometry.hit(at: CGPoint(x: x, y: y), count: 4, innerRadius: 50, outerRadius: 150, subOuterRadius: 210, expanded: expanded)
+        }
+        #expect(hit(0, 100, nil) == WheelGeometry.Hit(slice: 0))
+        #expect(hit(0, 180, nil) == WheelGeometry.Hit())
+        #expect(hit(0, 180, (0, 3)) == WheelGeometry.Hit(slice: 0, option: 1))
+        #expect(hit(-90, 156, (0, 3)) == WheelGeometry.Hit(slice: 0, option: 0))
+        #expect(hit(180, 0, (0, 3)) == WheelGeometry.Hit())  // hors de l'arc des choix
+        #expect(hit(100, 0, (0, 3)) == WheelGeometry.Hit(slice: 1))  // une autre part
+        #expect(abs(WheelGeometry.optionWidth(count: 8, options: 5) - .pi / 6) < 1e-9)
+        #expect(abs(WheelGeometry.optionCenterAngle(parent: 1, count: 4, option: 1, options: 3) - .pi / 2) < 1e-9)
     }
 }

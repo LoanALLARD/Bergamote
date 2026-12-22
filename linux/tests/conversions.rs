@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use bergamote_core::catalog::{self, Action};
 use bergamote_core::detector::WheelKind;
 use bergamote_core::i18n::Language;
+use bergamote_core::sizing::{self, Edit, Frame, Side};
 use bergamote_linux::convert::{abilities, Converter, Tesseract};
 use image::{DynamicImage, Rgb, RgbImage, Rgba, RgbaImage};
 use lopdf::{dictionary, Document, Object, Stream};
@@ -148,13 +149,106 @@ fn compresses_large_images_and_skips_useless_results() {
 }
 
 #[test]
+fn compression_levels_change_size_and_quality() {
+    let folder = Folder::new("levels");
+    let photo = folder.path("photo.png");
+    noise(3000, 2000).save(&photo).unwrap();
+    let compress = action(WheelKind::Tools, "compress", &[&photo]);
+    let level = |id: &str| compress.options.iter().find(|c| c.id == id);
+    let light = converter().perform_with(&compress, level("light"), None, std::slice::from_ref(&photo)).unwrap();
+    let strong = converter().perform_with(&compress, level("strong"), None, std::slice::from_ref(&photo)).unwrap();
+    assert_eq!((light[0].clone(), strong[0].clone()), (folder.path("photo (compressé).jpeg"), folder.path("photo (compressé) 2.jpeg")));
+    assert_eq!(image::open(&light[0]).unwrap().width(), 3000);
+    assert_eq!(image::open(&strong[0]).unwrap().width(), 1600);
+    assert!(fs::metadata(&strong[0]).unwrap().len() < fs::metadata(&light[0]).unwrap().len() / 2);
+}
+
+#[test]
+fn resizes_in_the_same_format_and_never_enlarges() {
+    let folder = Folder::new("resize");
+    let photo = folder.path("photo.jpg");
+    noise(1200, 800).save(&photo).unwrap();
+    let resize = action(WheelKind::Tools, "resize", &[&photo]);
+    assert!(resize.options.is_empty());
+    let resized = |edit: Edit, file: &PathBuf| converter().perform_with(&resize, None, Some(&edit), std::slice::from_ref(file)).unwrap();
+    let dimensions = |path: &Path| image::image_dimensions(path).unwrap();
+
+    let half = resized(Edit { value: 600, ..Edit::NONE }, &photo);
+    assert_eq!(half, [folder.path("photo (600x400).jpg")]);
+    assert_eq!(dimensions(&half[0]), (600, 400));
+
+    // La hauteur saisie : la largeur suit.
+    let by_height = resized(Edit { side: Side::Height, value: 200, ..Edit::NONE }, &photo);
+    assert_eq!(by_height, [folder.path("photo (300x200).jpg")]);
+    assert_eq!(dimensions(&by_height[0]), (300, 200));
+    // Plus grande que l'image, ou rien de changé : aucun fichier.
+    assert!(resized(Edit { value: 1920, ..Edit::NONE }, &photo).is_empty());
+    assert!(converter().perform(&resize, std::slice::from_ref(&photo)).unwrap().is_empty());
+
+    // La transparence et le format PNG sont conservés.
+    let logo = folder.path("logo.png");
+    half_transparent(64, 48).save(&logo).unwrap();
+    let small = resized(Edit { value: 16, ..Edit::NONE }, &logo);
+    assert_eq!(small, [folder.path("logo (16x12).png")]);
+    let decoded = image::open(&small[0]).unwrap();
+    assert_eq!((decoded.width(), decoded.height(), decoded.color().has_alpha()), (16, 12, true));
+
+    // L'aperçu de l'écran : réduit, avec la taille réelle de l'image.
+    let (pixels, width, height) = converter().preview(&photo, 300).unwrap();
+    assert_eq!((pixels.dimensions(), width, height), ((300, 200), 1200, 800));
+}
+
+#[test]
+fn crops_to_the_frame() {
+    let folder = Folder::new("crop");
+    let banner = folder.path("bande.png");
+    gradient(400, 200).save(&banner).unwrap();
+    let resize = action(WheelKind::Tools, "resize", &[&banner]);
+    let resized = |edit: Edit, files: &[PathBuf]| converter().perform_with(&resize, None, Some(&edit), files).unwrap();
+
+    let centred = Edit { frame: sizing::ratio_frame(400, 200, (1, 1)), ratio: Some((1, 1)), ..Edit::NONE };
+    let square = resized(centred, std::slice::from_ref(&banner));
+    assert_eq!(square, [folder.path("bande (200x200).png")]);
+    let decoded = image::open(&square[0]).unwrap().to_rgb8();
+    assert_eq!(decoded.dimensions(), (200, 200));
+    // Le dégradé horizontal va de 0 à 255 : le carré central commence au quart.
+    assert_eq!(decoded.get_pixel(0, 0)[0], 63);
+
+    // Cadre libre sur la moitié droite : le dégradé y commence à la moitié.
+    let right = resized(Edit { frame: Frame { x: 0.5, y: 0.0, width: 0.5, height: 1.0 }, ..Edit::NONE }, std::slice::from_ref(&banner));
+    let decoded = image::open(&right[0]).unwrap().to_rgb8();
+    assert_eq!((decoded.dimensions(), decoded.get_pixel(0, 0)[0]), ((200, 200), 127));
+
+    // Recadrer puis réduire, en une fois.
+    let reduced = resized(Edit { value: 50, ..centred }, std::slice::from_ref(&banner));
+    assert_eq!(reduced, [folder.path("bande (50x50).png")]);
+    assert_eq!(image::image_dimensions(&reduced[0]).unwrap(), (50, 50));
+
+    // Plusieurs images : chacune garde les proportions demandées, même d'une autre forme ;
+    // 16:9 sur une image en hauteur donne du 9:16.
+    let portrait = folder.path("portrait.png");
+    gradient(300, 800).save(&portrait).unwrap();
+    let squares = resized(centred, &[banner.clone(), portrait.clone()]);
+    assert_eq!(squares, [folder.path("bande (200x200) 3.png"), folder.path("portrait (300x300).png")]);
+    let wide = Edit { frame: sizing::ratio_frame(400, 200, (16, 9)), ratio: Some((16, 9)), ..Edit::NONE };
+    let tall = resized(wide, std::slice::from_ref(&portrait));
+    assert_eq!(image::image_dimensions(&tall[0]).unwrap(), (300, 533));
+    // Déjà carrée : aucun fichier.
+    assert!(resized(centred, &square).is_empty());
+}
+
+#[test]
 fn file_suffixes_follow_the_language() {
     let folder = Folder::new("language");
     let photo = folder.path("photo.png");
     noise(400, 300).save(&photo).unwrap();
     let english = Converter { language: Language::English, tesseract: None, ..Converter::default() };
-    let compressed = english.perform(&action(WheelKind::Tools, "compress", &[&photo]), std::slice::from_ref(&photo)).unwrap();
+    // Les parts, et avec elles les suffixes de leurs choix, sont demandées dans la langue de l'app.
+    let tools = catalog::actions(WheelKind::Tools, &[catalog::input_for_extension("png")], &abilities(false), Language::English);
+    let compressed = english.perform(&tools[0], std::slice::from_ref(&photo)).unwrap();
     assert_eq!(compressed, [folder.path("photo (compressed).jpeg")]);
+    let anonymous = english.perform(tools.iter().find(|a| a.id == "strip_metadata").unwrap(), std::slice::from_ref(&photo)).unwrap();
+    assert_eq!(anonymous, [folder.path("photo (no metadata).png")]);
 }
 
 #[test]
@@ -279,8 +373,11 @@ fn wheel_offers_only_what_this_system_can_do() {
     let image = [catalog::input_for_extension("jpg")];
     let titles = |actions: Vec<Action>| actions.into_iter().map(|a| a.title).collect::<Vec<_>>();
     // Sans Tesseract : ni « Texte » ni « Cherchable » pour une image.
-    assert_eq!(titles(catalog::actions(WheelKind::Tools, &image, &abilities(false), Language::French)), ["Compresser", "Anonymiser"]);
-    assert_eq!(titles(catalog::actions(WheelKind::Tools, &image, &abilities(true), Language::English)), ["Compress", "Anonymize", "Searchable", "Text"]);
+    assert_eq!(titles(catalog::actions(WheelKind::Tools, &image, &abilities(false), Language::French)), ["Compresser", "Redimensionner", "Anonymiser"]);
+    assert_eq!(
+        titles(catalog::actions(WheelKind::Tools, &image, &abilities(true), Language::English)),
+        ["Compress", "Resize", "Anonymize", "Searchable", "Text"]
+    );
     assert_eq!(titles(catalog::actions(WheelKind::Conversion, &image, &abilities(false), Language::French)), ["PNG", "WEBP", "TIFF", "GIF", "BMP", "PDF"]);
     // Un format que la crate `image` ne lit pas : pas de camembert.
     assert!(catalog::actions(WheelKind::Conversion, &[catalog::input_for_extension("heic")], &abilities(false), Language::French).is_empty());
@@ -288,7 +385,7 @@ fn wheel_offers_only_what_this_system_can_do() {
     let folder = Folder::new("ocr");
     let scan = folder.path("scan.png");
     gradient(20, 20).save(&scan).unwrap();
-    let text = Action { id: "extract_text".into(), title: "Texte".into(), icon: "extract".into(), operation: catalog::Operation::ExtractText, format: None };
+    let text = Action { id: "extract_text".into(), title: "Texte".into(), icon: "extract".into(), operation: catalog::Operation::ExtractText, format: None, options: Vec::new(), default_option: 0 };
     let error = converter().perform(&text, &[scan]).unwrap_err();
     assert_eq!(error.to_string(), "Installez Tesseract pour reconnaître le texte des images");
 }

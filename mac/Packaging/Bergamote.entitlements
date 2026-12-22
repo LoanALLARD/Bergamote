@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Sandbox sans aucun droit réseau : la promesse « hors ligne » est garantie par le système. -->
+	<!-- Sandbox sans aucun droit réseau : l'app qui lit les fichiers ne peut rien envoyer, le système
+	     le garantit. La vérification des mises à jour a son propre composant, sans accès aux
+	     fichiers (UpdateService.entitlements). -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<!-- Fichiers et dossiers que l'utilisateur dépose ou choisit, en écriture : les résultats du

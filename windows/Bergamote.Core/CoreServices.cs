@@ -12,7 +12,7 @@ public static class CoreLibrary
 /// <summary>Textes affichés au centre du camembert, identiques sur Mac et Windows.</summary>
 public static class WheelTexts
 {
-    /// <summary>« 1 fichier créé à côté de l'original », « Rien à gagner… ».</summary>
+    /// <summary>« 1 fichier créé à côté de l'original », « Rien à faire… ».</summary>
     public static string Created(int count) =>
         NativeMethods.Take(NativeMethods.bgm_created_summary((uint)Math.Max(count, 0))) ?? "";
 

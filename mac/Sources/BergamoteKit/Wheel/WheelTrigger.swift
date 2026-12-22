@@ -122,4 +122,38 @@ public enum WheelGeometry {
     public static func centerAngle(of index: Int, count: Int) -> CGFloat {
         bgm_center_angle(Int32(index), Int32(count))
     }
+
+    /// Ce que vise le curseur : une part, et éventuellement un choix de son sous-anneau.
+    public struct Hit: Equatable, Sendable {
+        public var slice: Int?
+        public var option: Int?
+
+        public init(slice: Int? = nil, option: Int? = nil) {
+            self.slice = slice
+            self.option = option
+        }
+    }
+
+    /// Part et choix sous `point`. `expanded` : la part dont le sous-anneau est ouvert et son
+    /// nombre de choix ; ils occupent la couronne entre `outerRadius` et `subOuterRadius`.
+    public static func hit(
+        at point: CGPoint, count: Int, innerRadius: CGFloat, outerRadius: CGFloat, subOuterRadius: CGFloat,
+        expanded: (slice: Int, options: Int)?
+    ) -> Hit {
+        let code = bgm_wheel_hit(
+            point.x, point.y, Int32(count), innerRadius, outerRadius, subOuterRadius,
+            Int32(expanded?.slice ?? -1), Int32(expanded?.options ?? 0))
+        let (slice, option) = (Int(code) / 256, Int(code) % 256)
+        return Hit(slice: slice > 0 ? slice - 1 : nil, option: option > 0 ? option - 1 : nil)
+    }
+
+    /// Largeur angulaire d'un choix du sous-anneau, en radians.
+    public static func optionWidth(count: Int, options: Int) -> CGFloat {
+        bgm_option_width(Int32(count), Int32(options))
+    }
+
+    /// Angle du milieu d'un choix, en radians depuis le haut, sens horaire.
+    public static func optionCenterAngle(parent: Int, count: Int, option: Int, options: Int) -> CGFloat {
+        bgm_option_center_angle(Int32(parent), Int32(count), Int32(option), Int32(options))
+    }
 }

@@ -92,6 +92,18 @@ internal static class ImageCodec
         return HasAlpha(image) ? Draw(image, width, height, background: null) : Opaque(Draw(image, width, height, Brushes.White));
     }
 
+    /// <summary>Image redessinée à la taille donnée (bicubique), opaque si elle l'était.</summary>
+    public static BitmapSource Scale(BitmapSource image, int width, int height) =>
+        HasAlpha(image) ? Draw(image, width, height, background: null) : Opaque(Draw(image, width, height, Brushes.White));
+
+    /// <summary>La zone donnée de l'image, en pixels.</summary>
+    public static BitmapSource Crop(BitmapSource image, int x, int y, int width, int height)
+    {
+        var cropped = new CroppedBitmap(image, new Int32Rect(x, y, width, height));
+        cropped.Freeze();
+        return cropped;
+    }
+
     private static BitmapSource FlattenOnWhite(BitmapSource image) =>
         Opaque(Draw(image, image.PixelWidth, image.PixelHeight, Brushes.White));
 

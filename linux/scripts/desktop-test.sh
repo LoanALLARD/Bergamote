@@ -19,6 +19,8 @@ BIN="${CARGO_TARGET_DIR:-target}/debug"
 
 # Un utilisateur tout neuf : son dossier personnel, sa langue.
 export HOME="$WORK" DISPLAY=:98 LANG=fr_FR.UTF-8 BERGAMOTE_DEBUG=1 GDK_BACKEND=x11
+# La vérification des mises à jour ne trouve personne : ce test ne sort pas de la machine.
+export BERGAMOTE_UPDATE_URL=http://127.0.0.1:9/
 unset XDG_CONFIG_HOME XDG_CACHE_HOME
 convert -size 400x300 gradient:blue-yellow "$WORK/files/photo.png"
 

@@ -29,6 +29,8 @@ internal sealed class BergamoteApp(EventWaitHandle showSettings) : Application
     private AppSettings settings = null!;
     private WheelController controller = null!;
     private TrayIcon tray = null!;
+    private UpdateChecker updates = null!;
+    private DispatcherTimer updateTimer = null!;
     private SettingsWindow? settingsWindow;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -43,8 +45,15 @@ internal sealed class BergamoteApp(EventWaitHandle showSettings) : Application
         AppLanguage.Apply(settings.Language);
         settings.Changed += () => AppLanguage.Apply(settings.Language);
         controller = new WheelController(settings);
-        tray = new TrayIcon(settings, controller, OpenSettings, Shutdown);
+        updates = new UpdateChecker(settings, UpdateSource.CurrentVersion, UpdateSource.Package, UpdateSource.Fetch);
+        updates.Changed += () => DebugLog.Write($"update: {updates.Status}; offered: {updates.Available?.Version ?? "none"}");
+        tray = new TrayIcon(settings, controller, updates, OpenSettings, Shutdown);
         controller.Start();
+        // D'heure en heure ; la requête elle-même ne part qu'une fois par jour.
+        updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+        updateTimer.Tick += (_, _) => CheckUpdates();
+        updateTimer.Start();
+        CheckUpdates();
         if (settings.IsFirstLaunch) tray.ShowWelcome();
 
         // Une relance de l'app signale cet événement : on ouvre les réglages.
@@ -55,11 +64,13 @@ internal sealed class BergamoteApp(EventWaitHandle showSettings) : Application
         { IsBackground = true, Name = "Bergamote relaunch" }.Start();
     }
 
+    private async void CheckUpdates() => await updates.CheckIfDue(DateTimeOffset.Now);
+
     private void OpenSettings()
     {
         if (settingsWindow is null)
         {
-            settingsWindow = new SettingsWindow(settings);
+            settingsWindow = new SettingsWindow(settings, updates);
             settingsWindow.Closed += (_, _) => settingsWindow = null;
             // La fenêtre est reconstruite dans la nouvelle langue.
             settingsWindow.LanguageChanged += () => Dispatcher.BeginInvoke(() =>
@@ -81,6 +92,7 @@ internal sealed class BergamoteApp(EventWaitHandle showSettings) : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        updateTimer.Stop();
         tray.Dispose();
         controller.Dispose();
         base.OnExit(e);

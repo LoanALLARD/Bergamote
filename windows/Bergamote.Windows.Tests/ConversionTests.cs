@@ -90,6 +90,88 @@ public sealed class ConversionTests : IDisposable
     }
 
     [Fact]
+    public void CompressionLevelsChangeSizeAndQuality()
+    {
+        var photo = MakeImage("niveaux.png", 3000, 2000, noise: true);
+        var action = Action(WheelKind.Tools, "compress", photo);
+        var light = Sta(() => converter.Perform(action, [photo], action.Options![0])).Single();
+        var strong = Sta(() => converter.Perform(action, [photo], action.Options![2])).Single();
+        Assert.Equal(3000, Decode(light).PixelWidth);
+        Assert.Equal(1600, Decode(strong).PixelWidth);
+        Assert.True(new FileInfo(strong).Length < new FileInfo(light).Length / 2);
+    }
+
+    [Fact]
+    public void ResizesInTheSameFormatAndNeverEnlarges()
+    {
+        var photo = MakeImage("photo.jpg", 1200, 800, noise: true);
+        var action = Action(WheelKind.Tools, "resize", photo);
+        IReadOnlyList<string> Resize(ImageEdit edit, params string[] files) => Sta(() => converter.Perform(action, files, edit: edit));
+
+        var half = Resize(ImageEdit.None with { Value = 600 }, photo).Single();
+        Assert.Equal(Path.Combine(folder, "photo (600x400).jpg"), half);
+        Assert.Equal((600, 400), (Decode(half).PixelWidth, Decode(half).PixelHeight));
+
+        // La hauteur saisie : la largeur suit.
+        var byHeight = Resize(ImageEdit.None with { Side = EditSide.Height, Value = 200 }, photo).Single();
+        Assert.Equal(Path.Combine(folder, "photo (300x200).jpg"), byHeight);
+        // Plus grande que l'image, ou rien de changé : aucun fichier.
+        Assert.Empty(Resize(ImageEdit.None with { Value = 1920 }, photo));
+        Assert.Empty(Sta(() => converter.Perform(action, [photo])));
+
+        // La transparence et le format PNG sont conservés.
+        var logo = MakeImage("logo.png", 64, 48, alpha: true);
+        var small = Resize(ImageEdit.None with { Value = 16 }, logo).Single();
+        Assert.Equal(Path.Combine(folder, "logo (16x12).png"), small);
+        Assert.Equal((16, 12), (Decode(small).PixelWidth, Decode(small).PixelHeight));
+        Assert.True(Sta(() => ImageCodec.HasAlpha(ImageCodec.Load(small))));
+    }
+
+    [Fact]
+    public void CropsToTheFrame()
+    {
+        var banner = MakeImage("bande.png", 400, 200);
+        var action = Action(WheelKind.Tools, "resize", banner);
+        IReadOnlyList<string> Resize(ImageEdit edit, params string[] files) => Sta(() => converter.Perform(action, files, edit: edit));
+        static byte Blue(BitmapSource image, int x, int y)
+        {
+            var pixel = new byte[4];
+            new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            return pixel[0];
+        }
+
+        var ratio = new ImageRatio(1, 1);
+        var centred = new ImageEdit(ImageEdit.RatioFrame(400, 200, ratio), ratio);
+        var square = Resize(centred, banner).Single();
+        Assert.Equal(Path.Combine(folder, "bande (200x200).png"), square);
+        var decoded = Decode(square);
+        Assert.Equal((200, 200), (decoded.PixelWidth, decoded.PixelHeight));
+        // Le dégradé horizontal va de 0 à 255 : le carré central commence au quart.
+        Assert.InRange(Blue(decoded, 0, 0), 60, 68);
+
+        // Cadre libre sur la moitié droite : le dégradé y commence à la moitié.
+        var right = Decode(Resize(new ImageEdit(new ImageFrame(0.5, 0, 0.5, 1)), banner).Single());
+        Assert.Equal((200, 200), (right.PixelWidth, right.PixelHeight));
+        Assert.InRange(Blue(right, 0, 0), 124, 131);
+
+        // Recadrer puis réduire, en une fois.
+        var reduced = Resize(centred with { Value = 50 }, banner).Single();
+        Assert.Equal(Path.Combine(folder, "bande (50x50).png"), reduced);
+        Assert.Equal((50, 50), (Decode(reduced).PixelWidth, Decode(reduced).PixelHeight));
+
+        // Plusieurs images : chacune garde les proportions demandées, même d'une autre forme ;
+        // 16:9 sur une image en hauteur donne du 9:16.
+        var portrait = MakeImage("portrait.png", 300, 800);
+        var squares = Resize(centred, banner, portrait);
+        Assert.Equal(["bande (200x200) 3.png", "portrait (300x300).png"], squares.Select(Path.GetFileName));
+        var wide = new ImageRatio(16, 9);
+        var tall = Resize(new ImageEdit(ImageEdit.RatioFrame(400, 200, wide), wide), portrait).Single();
+        Assert.Equal((300, 533), (Decode(tall).PixelWidth, Decode(tall).PixelHeight));
+        // Déjà carrée : aucun fichier.
+        Assert.Empty(Resize(centred, square));
+    }
+
+    [Fact]
     public void FileNamesAndMessagesFollowTheLanguage()
     {
         var photo = MakeImage("photo.png", 400, 300, noise: true);

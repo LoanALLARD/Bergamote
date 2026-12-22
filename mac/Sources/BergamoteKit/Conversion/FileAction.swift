@@ -18,6 +18,31 @@ public enum FileCategory: Sendable, Hashable {
     }
 }
 
+/// Un choix du sous-anneau d'une part : « Léger », « Moyen », « Fort »… Ses paramètres viennent
+/// du cœur partagé ; `suffix` s'ajoute au nom du fichier produit.
+public struct ActionChoice: Identifiable, Hashable, Sendable, Decodable {
+    public let id: String
+    public let title: String
+    public let suffix: String
+    /// Compresser : le plus grand côté tient dans cette taille, en pixels.
+    public var maxSide: Int?
+    /// Compresser : qualité de l'encodage, de 1 à 100.
+    public var quality: Int?
+
+    public init(id: String, title: String, suffix: String, maxSide: Int? = nil, quality: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.suffix = suffix
+        self.maxSide = maxSide
+        self.quality = quality
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, suffix, quality
+        case maxSide = "max_side"
+    }
+}
+
 /// Une part du camembert.
 public struct FileAction: Identifiable, Hashable, Sendable {
     public enum Operation: Hashable, Sendable {
@@ -30,13 +55,33 @@ public struct FileAction: Identifiable, Hashable, Sendable {
         case compress
         case stripMetadata
         case mergeIntoPDF
+        /// Ouvre l'écran de recadrage et de taille (`ImageEdit`).
+        case resize
     }
 
     public let title: String
     public let systemImage: String
     public let operation: Operation
+    /// Choix du sous-anneau, qui s'ouvre quand le curseur passe sur la part.
+    public var options: [ActionChoice] = []
+    /// Choix retenu quand les fichiers sont lâchés sur la part elle-même.
+    public var defaultOption = 0
 
     public var id: String { String(describing: operation) }
+
+    public init(title: String, systemImage: String, operation: Operation, options: [ActionChoice] = [], defaultOption: Int = 0) {
+        self.title = title
+        self.systemImage = systemImage
+        self.operation = operation
+        self.options = options
+        self.defaultOption = defaultOption
+    }
+
+    /// Le choix à appliquer : celui visé dans le sous-anneau, sinon celui par défaut.
+    public func choice(_ option: Int?) -> ActionChoice? {
+        let index = option ?? defaultOption
+        return options.indices.contains(index) ? options[index] : nil
+    }
 }
 
 extension UTType {
@@ -104,6 +149,8 @@ public enum FileActionCatalog {
         let icon: String
         let operation: String
         let format: String?
+        let options: [ActionChoice]?
+        let default_option: Int?
     }
 
     static func writable(_ types: Set<UTType>) -> [String] {
@@ -130,9 +177,12 @@ public enum FileActionCatalog {
         case ("compress", _): operation = .compress
         case ("strip_metadata", _): operation = .stripMetadata
         case ("merge_pdf", _): operation = .mergeIntoPDF
+        case ("resize", _): operation = .resize
         default: return nil
         }
-        return FileAction(title: response.title, systemImage: symbols[response.icon] ?? "doc", operation: operation)
+        return FileAction(
+            title: response.title, systemImage: symbols[response.icon] ?? "doc", operation: operation,
+            options: response.options ?? [], defaultOption: response.default_option ?? 0)
     }
 
     /// Icônes abstraites du cœur → SF Symbols.
@@ -144,6 +194,7 @@ public enum FileActionCatalog {
         "word": "doc.text",
         "rich_text": "doc.plaintext",
         "compress": "arrow.down.right.and.arrow.up.left",
+        "resize": "crop",
         "anonymize": "tag.slash",
         "searchable": "text.viewfinder",
         "merge": "doc.on.doc",

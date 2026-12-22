@@ -32,6 +32,7 @@ final class RadialMenuController {
 
     let model = RadialMenuModel()
     private let folderAccess: FolderAccessStore
+    private let resizeEditor = ResizeEditorController()
     private var detector = WheelTriggerDetector()
     private var panel: NSPanel?
     private var monitors: [Any] = []
@@ -179,8 +180,8 @@ final class RadialMenuController {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: RadialMenuView(model: model) { [weak self] action, urls in
-            self?.run(action, on: urls)
+        panel.contentView = NSHostingView(rootView: RadialMenuView(model: model) { [weak self] action, choice, urls in
+            self?.run(action, choice: choice, on: urls)
         })
         return panel
     }
@@ -193,7 +194,7 @@ final class RadialMenuController {
 
     // MARK: Action
 
-    private func run(_ action: FileAction, on urls: [URL]) {
+    private func run(_ action: FileAction, choice: ActionChoice?, on urls: [URL]) {
         guard model.status == .idle, !urls.isEmpty else { return }
         // Après un camembert « actions courantes », on vérifie maintenant que les fichiers déposés
         // (désormais accessibles) se prêtent à l'action choisie.
@@ -205,6 +206,7 @@ final class RadialMenuController {
 
         // Le résultat va à côté de l'original : il faut le droit d'écrire dans son dossier.
         let folders = Set(urls.map { $0.deletingLastPathComponent() })
+        let opensEditor = action.operation == .resize
         if !folderAccess.covers(folders) {
             // Première fois : le camembert s'efface le temps de la demande d'autorisation.
             let center = panel.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSEvent.mouseLocation
@@ -215,41 +217,68 @@ final class RadialMenuController {
                 hidePanel()
                 return
             }
-            showPanel(at: center)
+            if !opensEditor { showPanel(at: center) }
         }
 
-        Self.debug("action: \(action.title) on \(urls.count) file(s)")
-        model.status = .working(action.title)
-        let scopes = folderAccess.startAccessing()
-        let started = Date()
-        Task {
-            defer { scopes.forEach { $0.stopAccessingSecurityScopedResource() } }
-            // Conversion hors du fil principal ; pas d'ouverture du Finder : le fichier apparaît
-            // simplement à côté de l'original.
-            let result = await Task.detached(priority: .userInitiated) {
-                Result { try FileConverter().perform(action.operation, on: urls) }
-            }.value
-            switch result {
-            case .success(let produced):
-                Logger.wheel.notice("""
-                    Camembert : \(action.title, privacy: .public) sur \(urls.count, privacy: .public) fichier(s) → \
-                    \(produced.count, privacy: .public) créé(s) en \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public) ms
-                    """)
-                finish(with: .done(FileConverter.summary(ofCreated: produced.count)))
-            case .failure(let error):
-                Logger.wheel.error("Camembert : échec de \(action.title, privacy: .public) : \(error.localizedDescription, privacy: .public)")
-                finish(with: .failed(error.localizedDescription))
+        // « Redimensionner » n'a pas de réglage tout fait : le camembert laisse la place à un
+        // écran où l'on recadre et choisit la taille.
+        if opensEditor {
+            let opened = resizeEditor.open(files: urls) { [weak self] edit, plan in
+                guard let self else { return .idle }
+                let status = await self.convert(action, edit: edit, detail: "\(plan.width)x\(plan.height)", on: urls)
+                self.record(status)
+                return status
             }
+            guard opened else {
+                finish(with: .failed(L("error.unreadable", ["name": urls[0].lastPathComponent])))
+                return
+            }
+            Self.debug("editor: \(action.title) for \(urls.count) file(s)")
+            hidePanel()
+            return
         }
+
+        model.status = .working(action.title)
+        Task { finish(with: await convert(action, choice: choice, detail: choice?.id, on: urls)) }
+    }
+
+    /// Exécute l'action hors du fil principal et renvoie ce qu'il faut afficher. Pas d'ouverture
+    /// du Finder : le fichier apparaît simplement à côté de l'original.
+    private func convert(
+        _ action: FileAction, choice: ActionChoice? = nil, edit: ImageEdit? = nil, detail: String?, on urls: [URL]
+    ) async -> RadialMenuModel.Status {
+        Self.debug("action: \(action.title)\(detail.map { " [\($0)]" } ?? "") on \(urls.count) file(s)")
+        let scopes = folderAccess.startAccessing()
+        defer { scopes.forEach { $0.stopAccessingSecurityScopedResource() } }
+        let started = Date()
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try FileConverter().perform(action.operation, choice: choice, edit: edit, on: urls) }
+        }.value
+        switch result {
+        case .success(let produced):
+            Logger.wheel.notice("""
+                Camembert : \(action.title, privacy: .public) \(detail ?? "", privacy: .public) sur \(urls.count, privacy: .public) fichier(s) → \
+                \(produced.count, privacy: .public) créé(s) en \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public) ms
+                """)
+            return .done(FileConverter.summary(ofCreated: produced.count))
+        case .failure(let error):
+            Logger.wheel.error("Camembert : échec de \(action.title, privacy: .public) : \(error.localizedDescription, privacy: .public)")
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Garde le résultat pour le panneau de la barre des menus.
+    private func record(_ status: RadialMenuModel.Status) {
+        Self.debug("result: \(status)")
+        if case .done(let message) = status { model.lastResult = message }
+        if case .failed(let message) = status { model.lastResult = message }
     }
 
     /// Affiche le résultat au centre du camembert, le garde pour le panneau de la barre des
     /// menus, puis referme.
     private func finish(with status: RadialMenuModel.Status) {
-        Self.debug("result: \(status)")
+        record(status)
         model.status = status
-        if case .done(let message) = status { model.lastResult = message }
-        if case .failed(let message) = status { model.lastResult = message }
         Task {
             try? await Task.sleep(for: .seconds(1.2))
             hidePanel()

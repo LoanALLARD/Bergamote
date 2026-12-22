@@ -21,7 +21,7 @@ use serde::Deserialize;
 use crate::catalog::{self, Input, Platform};
 use crate::detector::{Decision, Detector, Sample, WheelKind};
 use crate::i18n::{self, Language};
-use crate::{geometry, naming, sound, summary};
+use crate::{geometry, naming, sizing, sound, summary, update};
 
 fn to_c(text: String) -> *mut c_char {
     CString::new(text).map_or(ptr::null_mut(), CString::into_raw)
@@ -175,6 +175,132 @@ pub extern "C" fn bgm_center_angle(index: i32, count: i32) -> f64 {
     geometry::center_angle(usize::try_from(index).unwrap_or(0), usize::try_from(count).unwrap_or(0))
 }
 
+/// Part et option sous le point, quand le sous-anneau de la part `expanded` (-1 : aucun) propose
+/// `option_count` choix. Renvoie `(part + 1) * 256 + (option + 1)` : 0 hors de tout, 256 × (part + 1)
+/// sur une part sans option visée.
+#[no_mangle]
+pub extern "C" fn bgm_wheel_hit(
+    x: f64,
+    y: f64,
+    count: i32,
+    inner_radius: f64,
+    outer_radius: f64,
+    sub_outer_radius: f64,
+    expanded: i32,
+    option_count: i32,
+) -> i32 {
+    let count = usize::try_from(count).unwrap_or(0);
+    let expanded = usize::try_from(expanded).ok().zip(usize::try_from(option_count).ok());
+    let hit = geometry::hit(x, y, count, inner_radius, outer_radius, sub_outer_radius, expanded);
+    let code = |index: Option<usize>| index.map_or(0, |i| i as i32 + 1);
+    code(hit.slice) * 256 + code(hit.option)
+}
+
+/// Largeur angulaire d'une option du sous-anneau, en radians.
+#[no_mangle]
+pub extern "C" fn bgm_option_width(count: i32, option_count: i32) -> f64 {
+    geometry::option_width(usize::try_from(count).unwrap_or(0), usize::try_from(option_count).unwrap_or(0))
+}
+
+/// Angle du milieu d'une option, en radians depuis le haut, sens horaire.
+#[no_mangle]
+pub extern "C" fn bgm_option_center_angle(parent: i32, count: i32, option: i32, option_count: i32) -> f64 {
+    let index = |value: i32| usize::try_from(value).unwrap_or(0);
+    geometry::option_center_angle(index(parent), index(count), index(option), index(option_count))
+}
+
+// MARK: Écran « Redimensionner »
+
+/// Un cadre : quatre réels `x, y, largeur, hauteur`, en fractions de l'image.
+unsafe fn frame_from(values: *const f64) -> Option<sizing::Frame> {
+    if values.is_null() {
+        return None;
+    }
+    let values = std::slice::from_raw_parts(values, 4);
+    Some(sizing::Frame { x: values[0], y: values[1], width: values[2], height: values[3] })
+}
+
+unsafe fn write_frame(frame: sizing::Frame, out: *mut f64) {
+    if !out.is_null() {
+        std::slice::from_raw_parts_mut(out, 4).copy_from_slice(&[frame.x, frame.y, frame.width, frame.height]);
+    }
+}
+
+/// Proportions imposées au cadre ; 0 : cadre libre.
+fn ratio_from(width: u32, height: u32) -> Option<(u32, u32)> {
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// Proportions proposées pour le cadre : `[[1,1],[4,3],[3,2],[16,9]]`.
+#[no_mangle]
+pub extern "C" fn bgm_frame_ratios() -> *mut c_char {
+    serde_json::to_string(&sizing::RATIOS).map_or(ptr::null_mut(), to_c)
+}
+
+/// Écrit dans `out_frame` le plus grand cadre centré aux proportions données.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_ratio_frame(width: u32, height: u32, ratio_width: u32, ratio_height: u32, out_frame: *mut f64) {
+    let frame = ratio_from(ratio_width, ratio_height).map_or(sizing::Frame::FULL, |ratio| sizing::ratio_frame(width, height, ratio));
+    write_frame(frame, out_frame);
+}
+
+/// Ce qui se trouve sous le pointeur (fractions de l'image) : 0 l'intérieur du cadre, 1 à 8 une
+/// poignée (sens horaire depuis le coin en haut à gauche), -1 rien.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_frame_handle_at(frame: *const f64, x: f64, y: f64, tolerance_x: f64, tolerance_y: f64) -> i32 {
+    frame_from(frame).and_then(|frame| sizing::handle_at(frame, x, y, tolerance_x, tolerance_y)).map_or(-1, sizing::Handle::code)
+}
+
+/// Écrit dans `out_frame` le cadre après avoir tiré `handle` de `(dx, dy)` depuis `frame`, le
+/// cadre au début du geste. Faux, sans rien écrire, si un argument est invalide.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_frame_drag(
+    width: u32,
+    height: u32,
+    frame: *const f64,
+    handle: i32,
+    dx: f64,
+    dy: f64,
+    ratio_width: u32,
+    ratio_height: u32,
+    out_frame: *mut f64,
+) -> bool {
+    let (Some(frame), Some(handle)) = (frame_from(frame), sizing::Handle::from_code(handle)) else { return false };
+    write_frame(sizing::drag(width, height, frame, handle, dx, dy, ratio_from(ratio_width, ratio_height)), out_frame);
+    true
+}
+
+/// Ce que les réglages font d'une image : écrit dans `out` six entiers, la zone gardée
+/// `x, y, largeur, hauteur` puis la taille finale `largeur, hauteur`. `side` : 0 la largeur est
+/// saisie, 1 la hauteur ; `value` : taille saisie, 0 pour celle du cadre. Renvoie faux quand
+/// l'image sortirait telle quelle (ou qu'un argument est invalide) : pas de fichier à créer.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_edit_plan(
+    width: u32,
+    height: u32,
+    frame: *const f64,
+    ratio_width: u32,
+    ratio_height: u32,
+    side: u8,
+    value: u32,
+    out: *mut u32,
+) -> bool {
+    let Some(frame) = frame_from(frame) else { return false };
+    let side = if side == 1 { sizing::Side::Height } else { sizing::Side::Width };
+    let edit = sizing::Edit { frame, ratio: ratio_from(ratio_width, ratio_height), side, value };
+    let Some(plan) = sizing::plan(width, height, &edit) else { return false };
+    if !out.is_null() {
+        std::slice::from_raw_parts_mut(out, 6).copy_from_slice(&[plan.x, plan.y, plan.crop_width, plan.crop_height, plan.width, plan.height]);
+    }
+    plan.changes(width, height)
+}
+
+/// Ajouté au nom d'une image redimensionnée : « (1920x1080) ».
+#[no_mangle]
+pub extern "C" fn bgm_size_suffix(width: u32, height: u32) -> *mut c_char {
+    to_c(sizing::Plan { x: 0, y: 0, crop_width: width, crop_height: height, width, height }.suffix())
+}
+
 // MARK: Catalogue
 
 #[derive(Deserialize)]
@@ -245,6 +371,41 @@ pub unsafe extern "C" fn bgm_files_summary(extensions_json: *const c_char, total
     to_c(summary::files(&extensions, u64::try_from(total_bytes).ok(), i18n::current()))
 }
 
+// MARK: Mises à jour
+
+/// Adresse à interroger pour connaître la dernière version. Chaîne statique, à ne pas libérer.
+#[no_mangle]
+pub extern "C" fn bgm_update_endpoint() -> *const c_char {
+    static ENDPOINT: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+    ENDPOINT.get_or_init(|| CString::new(update::ENDPOINT).unwrap_or_default()).as_ptr()
+}
+
+/// Lit la réponse de GitHub : `{"version":"0.2.0","url":"https://…"}`, ou NULL si elle est
+/// illisible. `package` : `mac-dmg`, `windows-setup`, `windows-portable`, `linux-deb` ou
+/// `linux-archive`, le fichier qui convient à l'installation en place.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_update_read(answer: *const c_char, package: *const c_char) -> *mut c_char {
+    let (Some(answer), Some(package)) = (from_c(answer), from_c(package).and_then(update::Package::from_code)) else { return ptr::null_mut() };
+    update::read(answer, package).and_then(|release| serde_json::to_string(&release).ok()).map_or(ptr::null_mut(), to_c)
+}
+
+/// Vrai si cette version est plus récente que `current` et si son adresse mène bien aux
+/// téléchargements de Bergamote.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_update_offered(version: *const c_char, url: *const c_char, current: *const c_char) -> bool {
+    match (from_c(version), from_c(url), from_c(current)) {
+        (Some(version), Some(url), Some(current)) => update::is_offered(version, url, current),
+        _ => false,
+    }
+}
+
+/// Vrai s'il est temps de vérifier. Dates en secondes depuis 1970 ; `last_check` : dernière
+/// réponse reçue, 0 si aucune.
+#[no_mangle]
+pub extern "C" fn bgm_update_due(now: i64, last_check: i64) -> bool {
+    update::is_due(now, last_check)
+}
+
 // MARK: Son
 
 /// Fichier WAV du clic ; sa longueur est écrite dans `length`.
@@ -313,6 +474,65 @@ mod tests {
             assert_eq!(bgm_detector_visible(detector), 1);
             assert_eq!(bgm_detector_update(detector, false, 2, 0), 3);
             bgm_detector_free(detector);
+        }
+    }
+
+    #[test]
+    fn sub_ring_through_ffi() {
+        // Part du haut, puis son option du milieu, puis hors de tout.
+        assert_eq!(bgm_wheel_hit(0.0, 100.0, 4, 50.0, 150.0, 210.0, -1, 0), 256);
+        assert_eq!(bgm_wheel_hit(0.0, 180.0, 4, 50.0, 150.0, 210.0, 0, 3), 256 + 2);
+        assert_eq!(bgm_wheel_hit(0.0, 180.0, 4, 50.0, 150.0, 210.0, -1, 0), 0);
+        assert!((bgm_option_center_angle(1, 4, 1, 3) - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((bgm_option_width(8, 5) - geometry::MINIMUM_OPTION_WIDTH).abs() < 1e-9);
+    }
+
+    #[test]
+    fn resize_screen_through_ffi() {
+        unsafe {
+            assert_eq!(take(bgm_frame_ratios()), "[[1,1],[4,3],[3,2],[16,9]]");
+            let mut frame = [0.0f64; 4];
+            bgm_ratio_frame(4000, 3000, 1, 1, frame.as_mut_ptr());
+            assert_eq!(frame, [0.125, 0.0, 0.75, 1.0]);
+            assert_eq!(bgm_frame_handle_at(frame.as_ptr(), 0.5, 0.5, 0.02, 0.02), 0);
+            assert_eq!(bgm_frame_handle_at(frame.as_ptr(), 0.875, 1.0, 0.02, 0.02), 5);
+            assert_eq!(bgm_frame_handle_at(frame.as_ptr(), 0.05, 0.5, 0.02, 0.02), -1);
+            assert_eq!(bgm_frame_handle_at(ptr::null(), 0.5, 0.5, 0.02, 0.02), -1);
+
+            // Le coin en bas à droite tiré vers l'intérieur : un carré de 1500, toujours ancré en haut à gauche.
+            let mut dragged = [0.0f64; 4];
+            assert!(bgm_frame_drag(4000, 3000, frame.as_ptr(), 5, 0.0, -0.5, 1, 1, dragged.as_mut_ptr()));
+            assert_eq!(dragged, [0.125, 0.0, 0.375, 0.5]);
+            assert!(!bgm_frame_drag(4000, 3000, frame.as_ptr(), 12, 0.0, 0.0, 0, 0, dragged.as_mut_ptr()));
+
+            let mut plan = [0u32; 6];
+            assert!(bgm_edit_plan(4000, 3000, frame.as_ptr(), 1, 1, 1, 1000, plan.as_mut_ptr()));
+            assert_eq!(plan, [500, 0, 3000, 3000, 1000, 1000]);
+            // L'image entière à sa taille : rien à créer, mais le plan est écrit pour l'affichage.
+            bgm_ratio_frame(4000, 3000, 0, 0, frame.as_mut_ptr());
+            assert!(!bgm_edit_plan(4000, 3000, frame.as_ptr(), 0, 0, 0, 9999, plan.as_mut_ptr()));
+            assert_eq!(plan, [0, 0, 4000, 3000, 4000, 3000]);
+            assert!(!bgm_edit_plan(4000, 3000, ptr::null(), 0, 0, 0, 100, plan.as_mut_ptr()));
+            assert_eq!(take(bgm_size_suffix(1920, 1080)), " (1920x1080)");
+        }
+    }
+
+    #[test]
+    fn updates_through_ffi() {
+        unsafe {
+            assert_eq!(CStr::from_ptr(bgm_update_endpoint()).to_str().unwrap(), update::ENDPOINT);
+            let answer = CString::new(r#"{"tag_name":"v0.2.0","assets":[]}"#).unwrap();
+            assert_eq!(
+                take(bgm_update_read(answer.as_ptr(), c"mac-dmg".as_ptr())),
+                r#"{"version":"0.2.0","url":"https://github.com/LoanALLARD/Bergamote/releases/latest"}"#
+            );
+            assert!(bgm_update_read(answer.as_ptr(), c"inconnu".as_ptr()).is_null());
+            assert!(bgm_update_read(ptr::null(), c"mac-dmg".as_ptr()).is_null());
+            let url = c"https://github.com/LoanALLARD/Bergamote/releases/latest".as_ptr();
+            assert!(bgm_update_offered(c"0.2.0".as_ptr(), url, c"0.1.0".as_ptr()));
+            assert!(!bgm_update_offered(c"0.2.0".as_ptr(), c"https://example.com/".as_ptr(), c"0.1.0".as_ptr()));
+            assert!(!bgm_update_offered(ptr::null(), url, c"0.1.0".as_ptr()));
+            assert!(bgm_update_due(1_800_000_000, 0) && !bgm_update_due(1_800_000_000, 1_800_000_000));
         }
     }
 

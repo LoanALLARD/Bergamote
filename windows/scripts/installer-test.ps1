@@ -4,6 +4,8 @@
 #   pwsh -File windows/scripts/installer-test.ps1            (after the installer has been built)
 $ErrorActionPreference = "Stop"
 $setup = Get-ChildItem (Join-Path $PSScriptRoot "..\publish\Bergamote-Setup-*.exe") | Select-Object -First 1
+# The update check finds nobody: this test stays on the machine.
+$env:BERGAMOTE_UPDATE_URL = "http://127.0.0.1:9/"
 $installed = Join-Path $env:LOCALAPPDATA "Programs\Bergamote\Bergamote.exe"
 $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Bergamote.lnk"
 $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\Bergamote\unins000.exe"

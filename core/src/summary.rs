@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn created_messages() {
-        assert_eq!(created(0, French), "Rien à gagner : fichiers déjà optimisés");
+        assert_eq!(created(0, French), "Rien à faire : les fichiers conviennent déjà");
         assert_eq!(created(1, French), "1 fichier créé à côté de l'original");
         assert_eq!(created(4, French), "4 fichiers créés à côté des originaux");
         assert_eq!(created(1, English), "1 file created next to the original");

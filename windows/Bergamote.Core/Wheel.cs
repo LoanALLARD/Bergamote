@@ -100,4 +100,27 @@ public static class WheelGeometry
 
     /// <summary>Angle du milieu de la part, en radians depuis le haut, sens horaire.</summary>
     public static double CenterAngle(int index, int count) => NativeMethods.bgm_center_angle(index, count);
+
+    /// <summary>
+    /// Part et choix sous le point. <paramref name="expanded"/> : la part dont le sous-anneau est
+    /// ouvert, avec <paramref name="optionCount"/> choix ; ils occupent la couronne entre
+    /// <paramref name="outerRadius"/> et <paramref name="subOuterRadius"/>.
+    /// </summary>
+    public static WheelHit Hit(
+        double x, double y, int count, double innerRadius, double outerRadius, double subOuterRadius, int? expanded, int optionCount)
+    {
+        var code = NativeMethods.bgm_wheel_hit(x, y, count, innerRadius, outerRadius, subOuterRadius, expanded ?? -1, optionCount);
+        var (slice, option) = (code / 256, code % 256);
+        return new WheelHit(slice > 0 ? slice - 1 : null, option > 0 ? option - 1 : null);
+    }
+
+    /// <summary>Largeur angulaire d'un choix du sous-anneau, en radians.</summary>
+    public static double OptionWidth(int count, int optionCount) => NativeMethods.bgm_option_width(count, optionCount);
+
+    /// <summary>Angle du milieu d'un choix, en radians depuis le haut, sens horaire.</summary>
+    public static double OptionCenterAngle(int parent, int count, int option, int optionCount) =>
+        NativeMethods.bgm_option_center_angle(parent, count, option, optionCount);
 }
+
+/// <summary>Ce que vise le curseur : une part, et éventuellement un choix de son sous-anneau.</summary>
+public readonly record struct WheelHit(int? Slice, int? Option);

@@ -84,15 +84,15 @@ impl X11 {
         let _ = self.connection.flush();
     }
 
-    /// Découpe la fenêtre en disque : sans compositeur, pas de transparence, et le carré de la
-    /// fenêtre se verrait.
-    pub fn shape_disc(&self, window: Window, diameter: i32) {
-        let radius = f64::from(diameter) / 2.0;
-        let rows: Vec<Rectangle> = (0..diameter)
-            .map(|row| {
-                let dy = f64::from(row) + 0.5 - radius;
+    /// Découpe la fenêtre carrée, de côté `size`, en disque de rayon `radius` autour de son
+    /// centre : sans compositeur, pas de transparence, et le carré de la fenêtre se verrait.
+    pub fn shape_disc(&self, window: Window, size: i32, radius: f64) {
+        let centre = f64::from(size) / 2.0;
+        let rows: Vec<Rectangle> = (0..size)
+            .filter_map(|row| {
+                let dy = f64::from(row) + 0.5 - centre;
                 let half = (radius * radius - dy * dy).max(0.0).sqrt();
-                Rectangle { x: (radius - half).round() as i16, y: row as i16, width: (2.0 * half).round() as u16, height: 1 }
+                (half >= 0.5).then(|| Rectangle { x: (centre - half).round() as i16, y: row as i16, width: (2.0 * half).round() as u16, height: 1 })
             })
             .collect();
         let _ = self.connection.shape_rectangles(shape::SO::SET, shape::SK::BOUNDING, ClipOrdering::Y_SORTED, window, 0, 0, &rows);

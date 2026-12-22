@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Bergamote.Core;
@@ -6,7 +7,8 @@ using Bergamote.Core;
 namespace Bergamote.Desktop;
 
 /// <summary>
-/// Réglages : touches des deux camemberts, clic sonore, lancement à l'ouverture de session, langue.
+/// Réglages : touches des deux camemberts, clic sonore, lancement à l'ouverture de session, langue,
+/// mises à jour.
 /// Chaque changement s'applique et s'enregistre aussitôt.
 /// </summary>
 internal sealed class SettingsWindow : Window
@@ -14,14 +16,19 @@ internal sealed class SettingsWindow : Window
     private static readonly WheelModifier[] Keys = [WheelModifier.Shift, WheelModifier.Control, WheelModifier.Alt];
 
     private readonly AppSettings settings;
+    private readonly UpdateChecker updates;
     private readonly TextBlock conflict;
+    private readonly TextBlock updateStatus = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button updateButton = new() { Padding = new Thickness(12, 2, 12, 2), HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly TextBlock updateHelp = Note("", new Thickness(0, 6, 0, 0));
 
     /// <summary>La langue a changé : la fenêtre est à reconstruire.</summary>
     public event Action? LanguageChanged;
 
-    public SettingsWindow(AppSettings settings)
+    public SettingsWindow(AppSettings settings, UpdateChecker updates)
     {
         this.settings = settings;
+        this.updates = updates;
         Title = AppLanguage.Text("settings.title");
         SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
@@ -75,6 +82,31 @@ internal sealed class SettingsWindow : Window
             Dispatcher.BeginInvoke(() => LanguageChanged?.Invoke());
         }));
 
+        // Mises à jour : le réglage, puis la version en place et ce qu'on peut faire.
+        var checkUpdates = new CheckBox { Content = AppLanguage.Text("settings.update"), IsChecked = settings.CheckUpdates, Margin = new Thickness(0, 6, 0, 8) };
+        OnToggled(checkUpdates, async () =>
+        {
+            Update(() => settings.CheckUpdates = checkUpdates.IsChecked == true);
+            await updates.CheckIfDue(DateTimeOffset.Now);
+        });
+        panel.Children.Add(checkUpdates);
+        updateButton.Click += async (_, _) =>
+        {
+            if (updates.Available is not null) UpdateSource.Open(updates);
+            else await updates.Check(DateTimeOffset.Now);
+        };
+        AutomationProperties.SetAutomationId(updateButton, "update");
+        AutomationProperties.SetAutomationId(updateStatus, "update-status");
+        var updateRow = new DockPanel();
+        DockPanel.SetDock(updateButton, Dock.Right);
+        updateRow.Children.Add(updateButton);
+        updateRow.Children.Add(updateStatus);
+        panel.Children.Add(updateRow);
+        panel.Children.Add(updateHelp);
+        updates.Changed += RefreshUpdate;
+        Closed += (_, _) => updates.Changed -= RefreshUpdate;
+        RefreshUpdate();
+
         panel.Children.Add(Note(AppLanguage.Text("settings.gesture_help", ("source", AppLanguage.Text("source.explorer"))), new Thickness(0, 12, 0, 6)));
         panel.Children.Add(Note(AppLanguage.Text("settings.result_help"), new Thickness(0, 0, 0, 16)));
 
@@ -119,6 +151,16 @@ internal sealed class SettingsWindow : Window
         change();
         settings.Save();
         RefreshConflict();
+    }
+
+    private void RefreshUpdate()
+    {
+        updateStatus.Text = updates.StatusText;
+        updateButton.Content = updates.Available is { } update
+            ? AppLanguage.Text("update.action", ("version", update.Version))
+            : AppLanguage.Text("settings.update_now");
+        updateButton.IsEnabled = updates.Status != UpdateStatus.Checking;
+        updateHelp.Text = AppLanguage.Text(updates.Available is null ? "settings.update_help" : "update.help");
     }
 
     private void RefreshConflict() =>

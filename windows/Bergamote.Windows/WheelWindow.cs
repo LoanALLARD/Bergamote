@@ -21,7 +21,8 @@ internal enum WheelState
 
 /// <summary>
 /// Le camembert : des parts en anneau autour d'un centre qui résume les fichiers. C'est aussi la
-/// cible du dépôt : la part visée suit le curseur, et lâcher les fichiers lance l'action.
+/// cible du dépôt : la part visée suit le curseur, et lâcher les fichiers lance l'action. Une part
+/// qui propose des choix (niveaux de compression) ouvre un second anneau quand on la survole.
 ///
 /// Sous Windows, les fichiers d'un glisser ne sont lisibles qu'une fois le curseur sur notre
 /// fenêtre : elle s'ouvre donc d'abord invisible sous le curseur (état Pending), puis se dessine
@@ -30,12 +31,17 @@ internal enum WheelState
 /// </summary>
 internal sealed class WheelWindow : Window
 {
-    public const double Diameter = 340;
+    /// <summary>Côté de la fenêtre : le disque, plus la place du sous-anneau tout autour.</summary>
+    public const double Diameter = 464;
     public const double OuterRadius = 160;
     public const double InnerRadius = 62;
+    /// <summary>Bord extérieur du sous-anneau des choix.</summary>
+    public const double SubOuterRadius = 222;
 
     private readonly Canvas canvas = new() { Width = Diameter, Height = Diameter };
     private int? highlighted;
+    /// <summary>Choix visé dans le sous-anneau de la part <see cref="highlighted"/>.</summary>
+    private int? highlightedOption;
     private string message = "";
     private string summary = "";
 
@@ -46,7 +52,7 @@ internal sealed class WheelWindow : Window
     public IReadOnlyList<FileAction> Actions { get; private set; } = [];
 
     public event Action<IReadOnlyList<string>>? FilesEntered;
-    public event Action<FileAction, IReadOnlyList<string>>? ActionDropped;
+    public event Action<FileAction, FileChoice?, IReadOnlyList<string>>? ActionDropped;
     public event Action? SliceEntered;
 
     public WheelWindow()
@@ -75,7 +81,7 @@ internal sealed class WheelWindow : Window
         Kind = kind;
         Actions = [];
         State = WheelState.Pending;
-        highlighted = null;
+        Highlight(default);
         Render();
         Place(cursor);
     }
@@ -85,7 +91,7 @@ internal sealed class WheelWindow : Window
         Kind = kind;
         Actions = actions;
         State = WheelState.Ready;
-        highlighted = null;
+        Highlight(default);
         Render();
         if (cursor is { } point) Place(point);
     }
@@ -94,7 +100,7 @@ internal sealed class WheelWindow : Window
     {
         State = state;
         message = text;
-        highlighted = null;
+        Highlight(default);
         Render();
     }
 
@@ -104,8 +110,10 @@ internal sealed class WheelWindow : Window
         State = WheelState.Hidden;
         Files = null;
         Actions = [];
-        highlighted = null;
+        Highlight(default);
     }
+
+    private void Highlight(WheelHit hit) => (highlighted, highlightedOption) = (hit.Slice, hit.Option);
 
     // MARK: Position
 
@@ -162,7 +170,7 @@ internal sealed class WheelWindow : Window
         base.OnDragLeave(e);
         if (highlighted is not null)
         {
-            highlighted = null;
+            Highlight(default);
             Render();
         }
         e.Handled = true;
@@ -171,15 +179,16 @@ internal sealed class WheelWindow : Window
     protected override void OnDrop(DragEventArgs e)
     {
         base.OnDrop(e);
-        var slice = State == WheelState.Ready ? SliceAt(e.GetPosition(canvas)) : null;
+        var hit = State == WheelState.Ready ? HitAt(e.GetPosition(canvas)) : default;
         var files = Files ?? [];
-        e.Effects = slice is null || files.Count == 0 ? DragDropEffects.None : DragDropEffects.Copy;
+        e.Effects = hit.Slice is null || files.Count == 0 ? DragDropEffects.None : DragDropEffects.Copy;
         e.Handled = true;
-        if (slice is int index && files.Count > 0)
+        if (hit.Slice is int index && files.Count > 0)
         {
             var action = Actions[index];
+            var choice = action.Choice(hit.Option);
             // On rend la main à l'Explorateur tout de suite ; l'action démarre juste après.
-            Dispatcher.BeginInvoke(() => ActionDropped?.Invoke(action, files));
+            Dispatcher.BeginInvoke(() => ActionDropped?.Invoke(action, choice, files));
         }
     }
 
@@ -189,19 +198,26 @@ internal sealed class WheelWindow : Window
     /// </summary>
     private void Track(DragEventArgs e)
     {
-        int? slice = State == WheelState.Ready ? SliceAt(e.GetPosition(canvas)) : null;
-        if (slice != highlighted)
+        var hit = State == WheelState.Ready ? HitAt(e.GetPosition(canvas)) : default;
+        if (hit != new WheelHit(highlighted, highlightedOption))
         {
-            highlighted = slice;
+            Highlight(hit);
             Render();
-            if (slice is not null) SliceEntered?.Invoke();
+            if (hit.Slice is not null) SliceEntered?.Invoke();
         }
-        e.Effects = slice is null ? DragDropEffects.None : DragDropEffects.Copy & e.AllowedEffects;
+        e.Effects = hit.Slice is null ? DragDropEffects.None : DragDropEffects.Copy & e.AllowedEffects;
         e.Handled = true;
     }
 
-    private int? SliceAt(Point point) =>
-        WheelGeometry.SliceAt(point.X - Diameter / 2, Diameter / 2 - point.Y, Actions.Count, InnerRadius, OuterRadius);
+    /// <summary>La part visée, si elle ouvre un sous-anneau de choix.</summary>
+    private (int Index, IReadOnlyList<FileChoice> Options)? Expanded =>
+        State == WheelState.Ready && highlighted is int index && index < Actions.Count && Actions[index].Options is { Count: > 0 } options
+            ? (index, options)
+            : null;
+
+    private WheelHit HitAt(Point point) => WheelGeometry.Hit(
+        point.X - Diameter / 2, Diameter / 2 - point.Y, Actions.Count, InnerRadius, OuterRadius, SubOuterRadius,
+        Expanded?.Index, Expanded?.Options.Count ?? 0);
 
     private static IReadOnlyList<string> DroppedFiles(IDataObject data)
     {
@@ -240,6 +256,8 @@ internal sealed class WheelWindow : Window
             return;
         }
 
+        if (Expanded is { } expanded) RenderChoices(expanded.Index, expanded.Options);
+
         var disk = Disk(OuterRadius, Palette.Disk);
         disk.Stroke = Palette.Rim;
         disk.StrokeThickness = 1;
@@ -264,6 +282,50 @@ internal sealed class WheelWindow : Window
         Place(CentreLabel(), center, center);
     }
 
+    /// <summary>
+    /// Le sous-anneau d'une part : ses choix, posés sur un fond qui prolonge le disque (et qui fait
+    /// de cette zone une cible de dépôt). Le choix par défaut, celui d'un dépôt sur la part
+    /// elle-même, est teinté tant qu'aucun autre n'est visé.
+    /// </summary>
+    private void RenderChoices(int parent, IReadOnlyList<FileChoice> options)
+    {
+        const double center = Diameter / 2;
+        var width = WheelGeometry.OptionWidth(Actions.Count, options.Count);
+        var first = WheelGeometry.OptionCenterAngle(parent, Actions.Count, 0, options.Count) - width / 2;
+        var span = width * options.Count;
+        // Un peu de marge de chaque côté, sauf si les choix font déjà le tour.
+        var margin = Math.Min(0.04, (2 * Math.PI - span) / 2);
+        canvas.Children.Add(new System.Windows.Shapes.Path
+        {
+            Data = SectorGeometry(first - margin, first + span + margin, OuterRadius - 1, SubOuterRadius),
+            Fill = Palette.Disk,
+            Stroke = Palette.Rim,
+            StrokeThickness = 1,
+        });
+        for (var option = 0; option < options.Count; option++)
+        {
+            var lit = highlightedOption == option;
+            var byDefault = highlightedOption is null && option == Actions[parent].DefaultOption;
+            var start = first + width * option;
+            canvas.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = SectorGeometry(start + 0.02, start + width - 0.02, OuterRadius + 5, SubOuterRadius - 6),
+                Fill = lit ? Palette.Accent : byDefault ? Palette.AccentSoft : Palette.Slice,
+            });
+            var angle = WheelGeometry.OptionCenterAngle(parent, Actions.Count, option, options.Count);
+            var radius = (OuterRadius + SubOuterRadius) / 2;
+            Place(new TextBlock
+            {
+                Text = options[option].Title.ToUpperInvariant(),
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = lit ? Brushes.White : Palette.Text,
+                MaxWidth = 58,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            }, center + Math.Sin(angle) * radius, center - Math.Cos(angle) * radius);
+        }
+    }
+
     private static Ellipse Disk(double radius, Brush fill)
     {
         var disk = new Ellipse { Width = radius * 2, Height = radius * 2, Fill = fill };
@@ -282,21 +344,27 @@ internal sealed class WheelWindow : Window
         canvas.Children.Add(element);
     }
 
-    /// <summary>Secteur d'anneau, part 0 centrée en haut puis sens horaire (y vers le bas).</summary>
+    /// <summary>Part du camembert : la part 0 est centrée en haut, puis sens horaire.</summary>
     private static Geometry SliceGeometry(int index, int count, double inner, double outer)
     {
+        var width = 2 * Math.PI / Math.Max(count, 1);
+        var gap = count > 1 ? 0.025 : 0;
+        var start = WheelGeometry.CenterAngle(index, count) - width / 2 + gap;
+        return SectorGeometry(start, start + width - 2 * gap, inner, outer);
+    }
+
+    /// <summary>Secteur d'anneau entre deux angles (radians depuis le haut, sens horaire, y vers le bas).</summary>
+    private static Geometry SectorGeometry(double start, double end, double inner, double outer)
+    {
         const double center = Diameter / 2;
-        if (count <= 1)
+        if (end - start >= 2 * Math.PI - 1e-6)
         {
+            // Un tour complet : un arc qui revient à son point de départ ne tracerait rien.
             return new CombinedGeometry(
                 GeometryCombineMode.Exclude,
                 new EllipseGeometry(new Point(center, center), outer, outer),
                 new EllipseGeometry(new Point(center, center), inner, inner));
         }
-        var width = 2 * Math.PI / count;
-        const double gap = 0.025;
-        var start = WheelGeometry.CenterAngle(index, count) - width / 2 + gap;
-        var end = start + width - 2 * gap;
         static Point At(double radius, double angle) =>
             new(center + Math.Sin(angle) * radius, center - Math.Cos(angle) * radius);
         var large = end - start > Math.PI;
@@ -393,6 +461,8 @@ internal static class Palette
     public static readonly Brush Warning = Frozen(Color.FromRgb(0xFF, 0x9F, 0x0A));
     public static readonly Brush HitArea = Frozen(Color.FromArgb(0x01, 0x00, 0x00, 0x00));
     public static readonly Brush Accent = Frozen(AccentColor());
+    /// <summary>Teinte du choix par défaut d'un sous-anneau.</summary>
+    public static readonly Brush AccentSoft = Frozen(Color.FromArgb(0x59, AccentColor().R, AccentColor().G, AccentColor().B));
 
     private static Brush Frozen(Color color)
     {
@@ -433,6 +503,7 @@ internal static class Icons
         "word" => "",
         "rich_text" => "",
         "compress" => "",
+        "resize" => "\uE7A8",
         "anonymize" => "",
         "searchable" => "",
         "merge" => "",

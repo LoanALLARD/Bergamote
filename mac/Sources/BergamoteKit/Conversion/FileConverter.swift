@@ -42,9 +42,11 @@ public struct FileConverter: Sendable {
         Set((CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []).compactMap { UTType($0) })
     }
 
-    /// Exécute l'opération et renvoie les fichiers créés. Une compression qui ne gagne rien
-    /// ne produit pas de fichier.
-    public func perform(_ operation: FileAction.Operation, on urls: [URL]) throws -> [URL] {
+    /// Exécute l'opération et renvoie les fichiers créés. `choice` est le choix du sous-anneau
+    /// (niveau de compression), `edit` les réglages de l'écran « Redimensionner ». Une compression
+    /// qui ne gagne rien ne produit pas de fichier, pas plus qu'une image que les réglages
+    /// laisseraient telle quelle.
+    public func perform(_ operation: FileAction.Operation, choice: ActionChoice? = nil, edit: ImageEdit? = nil, on urls: [URL]) throws -> [URL] {
         if let outputDirectory {
             try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         }
@@ -58,7 +60,8 @@ public struct FileConverter: Sendable {
         case .textToPDF: return try urls.map(textToPDF)
         case .convertText(let type): return try urls.map { try convertText($0, to: type) }
         case .makeSearchable: return try urls.map(makeSearchable)
-        case .compress: return try urls.compactMap(compress)
+        case .compress: return try urls.compactMap { try compress($0, choice: choice) }
+        case .resize: return try urls.compactMap { try resize($0, edit: edit ?? ImageEdit()) }
         case .stripMetadata: return try urls.map(stripMetadata)
         case .mergeIntoPDF: return [try mergeIntoPDF(urls)]
         case .extractText: return try urls.map(extractText)
@@ -91,26 +94,47 @@ public struct FileConverter: Sendable {
         return output
     }
 
-    func compress(_ url: URL) throws -> URL? {
+    /// Recadre l'image sur le cadre choisi puis la ramène à la taille saisie, sans jamais
+    /// l'agrandir, dans son format d'origine. L'orientation est appliquée aux pixels.
+    func resize(_ url: URL, edit: ImageEdit) throws -> URL? {
+        let (source, size) = try Self.uprightSource(url)
+        let plan = edit.plan(width: size.width, height: size.height)
+        guard plan.changes else { return nil }
+        guard let full = Self.upright(source, maxPixelSize: max(size.width, size.height)), let cropped = full.cropping(to: plan.crop) else {
+            throw ConversionError.unreadable(url)
+        }
+        let exact = cropped.width == plan.width && cropped.height == plan.height
+        let image = exact ? cropped : (Self.redrawn(cropped, width: plan.width, height: plan.height) ?? cropped)
+        return try writeLikeSource(image, source: source, url: url, suffix: plan.suffix)
+    }
+
+    /// L'image à l'endroit, réduite pour l'aperçu de l'écran « Redimensionner », avec sa taille
+    /// réelle en pixels.
+    public static func preview(of url: URL, maxPixelSize: Int) throws -> (image: CGImage, width: Int, height: Int) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let (source, size) = try uprightSource(url)
+        guard let image = upright(source, maxPixelSize: maxPixelSize) else { throw ConversionError.unreadable(url) }
+        return (image, size.width, size.height)
+    }
+
+    func compress(_ url: URL, choice: ActionChoice? = nil) throws -> URL? {
         let type = FileTypes.contentType(of: url) ?? .data
+        let suffix = choice?.suffix ?? L("suffix.compressed")
         let output: URL
         if type.conforms(to: .pdf) {
             guard let pdf = PDFDocument(url: url) else { throw ConversionError.unreadable(url) }
-            output = uniqueOutputURL(for: url, suffix: L("suffix.compressed"), type: .pdf)
+            output = uniqueOutputURL(for: url, suffix: suffix, type: .pdf)
             guard pdf.write(to: output, withOptions: [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]) else {
                 throw ConversionError.writeFailed(output)
             }
         } else {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                      kCGImageSourceCreateThumbnailFromImageAlways: true,
-                      kCGImageSourceCreateThumbnailWithTransform: true,
-                      kCGImageSourceThumbnailMaxPixelSize: compressionMaxPixelSize,
-                  ] as CFDictionary)
+                  let image = Self.upright(source, maxPixelSize: choice?.maxSide ?? compressionMaxPixelSize)
             else { throw ConversionError.unreadable(url) }
             let outputType: UTType = Self.hasAlpha(image) ? .png : .jpeg
-            output = uniqueOutputURL(for: url, suffix: L("suffix.compressed"), type: outputType)
-            try write(image, to: output, type: outputType, quality: compressionQuality)
+            output = uniqueOutputURL(for: url, suffix: suffix, type: outputType)
+            try write(image, to: output, type: outputType, quality: choice?.quality.map { Double($0) / 100 } ?? compressionQuality)
         }
         if Self.size(of: output) >= Self.size(of: url) {
             try? FileManager.default.removeItem(at: output)
@@ -300,8 +324,8 @@ public struct FileConverter: Sendable {
     // MARK: Outils
 
     /// `nom.ext`, puis `nom 2.ext`, `nom 3.ext`… à côté de l'original : on n'écrase jamais rien.
-    func uniqueOutputURL(for source: URL, suffix: String = "", type: UTType) -> URL {
-        let ext = type.preferredFilenameExtension ?? "bin"
+    func uniqueOutputURL(for source: URL, suffix: String = "", type: UTType, extension kept: String? = nil) -> URL {
+        let ext = kept ?? type.preferredFilenameExtension ?? "bin"
         let path = Core.take(bgm_unique_output_path(source.path, suffix, ext, outputDirectory?.path))
         return path.map { URL(fileURLWithPath: $0) } ?? source.deletingPathExtension().appendingPathExtension(ext)
     }
@@ -313,6 +337,51 @@ public struct FileConverter: Sendable {
         let toWrite = (type.conforms(to: .jpeg) && Self.hasAlpha(image)) ? (Self.flattenedOnWhite(image) ?? image) : image
         CGImageDestinationAddImage(destination, toWrite, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw ConversionError.writeFailed(url) }
+    }
+
+    /// Source de l'image et sa taille en pixels, une fois l'orientation EXIF appliquée.
+    static func uprightSource(_ url: URL) throws -> (source: CGImageSource, size: (width: Int, height: Int)) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0
+        else { throw ConversionError.unreadable(url) }
+        // Orientations 5 à 8 : l'image est couchée, largeur et hauteur s'échangent.
+        let turned = (properties[kCGImagePropertyOrientation] as? Int).map { (5...8).contains($0) } ?? false
+        return (source, turned ? (height, width) : (width, height))
+    }
+
+    /// L'image à l'endroit, réduite pour que son plus grand côté tienne dans `maxPixelSize`
+    /// (jamais agrandie).
+    static func upright(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary)
+    }
+
+    static func redrawn(_ image: CGImage, width: Int, height: Int) -> CGImage? {
+        let alpha: CGImageAlphaInfo = hasAlpha(image) ? .premultipliedLast : .noneSkipLast
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: alpha.rawValue)
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
+    /// Écrit l'image dans le format de l'original quand macOS sait l'écrire ; sinon en PNG s'il
+    /// y a de la transparence, en JPEG autrement.
+    func writeLikeSource(_ image: CGImage, source: CGImageSource, url: URL, suffix: String) throws -> URL {
+        let original = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
+        let type = original.flatMap { Self.writableImageTypes.contains($0) ? $0 : nil } ?? (Self.hasAlpha(image) ? .png : .jpeg)
+        // Même format : on garde aussi l'extension telle que l'original l'écrit (« .jpg », « .tif »).
+        let kept = type == original && !url.pathExtension.isEmpty ? url.pathExtension : nil
+        let output = uniqueOutputURL(for: url, suffix: suffix, type: type, extension: kept)
+        try write(image, to: output, type: type, quality: imageQuality)
+        return output
     }
 
     static func pages(of url: URL) throws -> [PDFPage] {

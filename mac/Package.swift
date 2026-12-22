@@ -12,7 +12,11 @@ let package = Package(
         // Le cœur Rust partagé avec l'app Windows (../core), compilé par scripts/build-core.sh.
         .binaryTarget(name: "BergamoteCoreFFI", path: "Frameworks/BergamoteCoreFFI.xcframework"),
         // Adaptation Swift du cœur, plus les conversions natives (ImageIO, PDFKit, Vision…).
-        .target(name: "BergamoteKit", dependencies: ["BergamoteCoreFFI"]),
+        .target(name: "BergamoteKit", dependencies: ["BergamoteCoreFFI", "BergamoteUpdateProtocol"]),
+        // Le composant réseau, dans son propre processus : il demande à GitHub le numéro de la
+        // dernière version. scripts/make-app.sh l'embarque dans l'app, qui n'a aucun droit réseau.
+        .target(name: "BergamoteUpdateProtocol"),
+        .executableTarget(name: "BergamoteUpdateService", dependencies: ["BergamoteCoreFFI", "BergamoteUpdateProtocol"]),
         // L'app de barre des menus : surveillance du geste, panneau du camembert, réglages.
         .executableTarget(
             name: "Bergamote",
