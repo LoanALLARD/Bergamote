@@ -54,6 +54,20 @@ public sealed class ResizeWindowTests
                 width.Text = "9000";
                 Assert.Equal("2500", height.Text);
 
+                // Clarté d'un point de l'aperçu. WPF redessine à la prochaine mise en page : on la
+                // provoque, sinon on photographierait l'état précédent.
+                var preview = Inside<FramePreview>(window).Single();
+                byte Brightness(double x, double y)
+                {
+                    window.UpdateLayout();
+                    var rendered = new RenderTargetBitmap((int)preview.ActualWidth, (int)preview.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    rendered.Render(preview);
+                    var pixel = new byte[4];
+                    rendered.CopyPixels(new Int32Rect((int)(preview.ActualWidth * x), (int)(preview.ActualHeight * y), 1, 1), pixel, 4, 0);
+                    return pixel[1];
+                }
+                Assert.True(Brightness(0.1, 0.4) > 230, "au départ, le cadre couvre toute l'image");
+
                 // Un cadre carré : le plus grand, centré ; la taille saisie y est ramenée.
                 var ratios = Inside<RadioButton>(window).ToList();
                 Assert.Equal(["Libre", "1:1", "4:3", "3:2", "16:9"], ratios.Select(button => (string)button.Content));
@@ -62,16 +76,7 @@ public sealed class ResizeWindowTests
                 height.Text = "800";
                 Assert.Equal("800", width.Text);
 
-                // L'aperçu : clair dans le cadre, assombri autour.
-                var preview = Inside<FramePreview>(window).Single();
-                var rendered = new RenderTargetBitmap((int)preview.ActualWidth, (int)preview.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                rendered.Render(preview);
-                byte Brightness(double x, double y)
-                {
-                    var pixel = new byte[4];
-                    rendered.CopyPixels(new Int32Rect((int)(preview.ActualWidth * x), (int)(preview.ActualHeight * y), 1, 1), pixel, 4, 0);
-                    return pixel[1];
-                }
+                // L'aperçu, redessiné : clair dans le cadre, assombri autour.
                 Assert.True(Brightness(0.5, 0.4) > 230, "l'intérieur du cadre montre l'image");
                 Assert.InRange(Brightness(0.1, 0.4), 60, 160);
 
