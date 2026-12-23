@@ -75,6 +75,8 @@ Videos:
   never larger than the original; mono sound gets half the sound bitrate.
 - No file when the result would weigh more than nine tenths of the original: computed beforehand from
   the bitrates, then checked on the encoded file, since encoders do not always hold the bitrate.
+- The Windows encoder needs a few seconds to settle: on a clip under 15 seconds, a file more than 15 %
+  over the bitrate is encoded again with the bitrate corrected in proportion, twice at most.
 - Rotation is applied to the pixels, HDR (HLG, PQ) becomes BT.709 on the Mac and on Linux, the frame
   rate is kept, and no metadata is copied. Only the first video track and the first enabled sound track are kept.
 - The video is encoded aside (temporary folder of the app; hidden file next to the original on

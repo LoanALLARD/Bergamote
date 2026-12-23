@@ -52,13 +52,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      # Video compression uses the encoders that every desktop Windows has; a server may lack them.
-      - name: Make sure Windows can encode video
-        shell: pwsh
-        run: |
-          $feature = Get-WindowsFeature Server-Media-Foundation
-          Write-Host "Media Foundation: $($feature.InstallState)"
-          if ($feature.InstallState -ne "Installed") { Install-WindowsFeature Server-Media-Foundation }
       - name: Test
         run: .github/scripts/run.sh dotnet test windows/Bergamote.sln -c Release
       - name: Publish

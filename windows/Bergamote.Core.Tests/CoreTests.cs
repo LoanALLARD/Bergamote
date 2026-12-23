@@ -346,6 +346,12 @@ public class CompressionTests
         Assert.Equal(new VideoPlan(480, 854, 983_808, 96_000), VideoPlan.For(1080, 1920, 30, 10, 20_000_000, true, "strong"));
         Assert.Equal(0, VideoPlan.For(1920, 1080, 30, 10, 20_000_000, false, "medium")!.Value.AudioBitrate);
         Assert.Null(VideoPlan.For(1080, 1920, 30, 10, 20_000, true, "strong"));   // rien à gagner
+        // Un clip très court dépasse : on redemande moins, en proportion. Une vidéo plus longue tient son débit.
+        var plan = new VideoPlan(720, 1280, 2_400_000, 100_000);
+        Assert.Equal(1_200_000, plan.Corrected(2_400_000, 1_250_000, 2));
+        Assert.Null(plan.Corrected(2_400_000, 650_000, 2));
+        Assert.Null(plan.Corrected(2_400_000, 100_000_000, 60));
+        Assert.Null(plan.Corrected(2_400_000, 1_250_000, 0));
         Assert.True(VideoPlan.IsWorthwhile(1000, 900));
         Assert.False(VideoPlan.IsWorthwhile(1000, 950));
         Assert.StartsWith("50", new CompressionProgress(0, 0.5).Text(TimeSpan.FromSeconds(42)));

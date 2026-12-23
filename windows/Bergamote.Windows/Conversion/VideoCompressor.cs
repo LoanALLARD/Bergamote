@@ -72,14 +72,23 @@ internal static class VideoCompressor
         var destination = await folder.CreateFileAsync(Path.GetFileName(output), CreationCollisionOption.ReplaceExisting);
         try
         {
-            var reason = await composition.RenderToFileAsync(destination, MediaTrimmingPreference.Precise, profile)
-                .AsTask(cancellation, new Reports(percent => progress(percent / 100)));
-            cancellation.ThrowIfCancellationRequested();
-            if (reason == TranscodeFailureReason.None) return true;
-            ErrorLog.Write($"Video: {reason} for {Path.GetExtension(path)}");
-            throw reason == TranscodeFailureReason.CodecNotFound
-                ? Unreadable(path)
-                : new ConversionException(AppLanguage.Text("error.write_failed", ("name", Path.GetFileName(path))));
+            // Un clip très court peut demander un second essai, à un débit corrigé : il est vite refait.
+            for (var attempt = 1; ; attempt++)
+            {
+                var reason = await composition.RenderToFileAsync(destination, MediaTrimmingPreference.Precise, profile)
+                    .AsTask(cancellation, new Reports(percent => progress(percent / 100)));
+                cancellation.ThrowIfCancellationRequested();
+                if (reason != TranscodeFailureReason.None)
+                {
+                    ErrorLog.Write($"Video: {reason} for {Path.GetExtension(path)}");
+                    throw reason == TranscodeFailureReason.CodecNotFound
+                        ? Unreadable(path)
+                        : new ConversionException(AppLanguage.Text("error.write_failed", ("name", Path.GetFileName(path))));
+                }
+                var asked = (int)profile.Video.Bitrate;
+                if (attempt == 3 || target.Corrected(asked, new FileInfo(output).Length, clip.OriginalDuration.TotalSeconds) is not { } corrected) return true;
+                profile.Video.Bitrate = (uint)corrected;
+            }
         }
         catch (COMException error)
         {

@@ -57,7 +57,8 @@ public sealed class VideoTests : IDisposable
         var report = await converter.Compress([video], Level("strong"), progress => { lock (seen) seen.Add(progress.Fraction); }, CancellationToken.None);
         var output = Assert.Single(report.Outputs);
         Assert.Equal(Path.Combine(folder, "vacances (compressé).mp4"), output);
-        Assert.True(report.After < report.Before / 2, report.Saving);
+        // Même sur 1,5 s, où l'encodeur dépasse d'abord le débit demandé (1,08 Mbit/s, soit 200 Ko).
+        Assert.InRange(report.After, 50_000, 270_000);
 
         var file = await StorageFile.GetFileFromPathAsync(output);
         var clip = await MediaClip.CreateFromFileAsync(file);
@@ -83,6 +84,15 @@ public sealed class VideoTests : IDisposable
         // Déjà compressée : rien à gagner, aucun fichier.
         Assert.Empty((await converter.Compress([output], Level("strong"), _ => { }, CancellationToken.None)).Outputs);
         Assert.Equal(2, Directory.GetFiles(folder).Length);
+    }
+
+    [Fact]
+    public async Task TheDefaultLevelHalvesAShortClip()
+    {
+        var report = await converter.Compress([video], Level("medium"), _ => { }, CancellationToken.None);
+        Assert.Single(report.Outputs);
+        // 2,6 Mbit/s demandés, soit 490 Ko pour 984.
+        Assert.InRange(report.After, 200_000, 640_000);
     }
 
     [Fact]

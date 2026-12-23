@@ -18,6 +18,23 @@ public readonly record struct VideoPlan(int Width, int Height, int VideoBitrate,
             : null;
     }
 
+    /// <summary>Durée, en secondes, au-delà de laquelle l'encodeur de Windows tient le débit demandé.</summary>
+    public const double SettlingTime = 15;
+
+    /// <summary>
+    /// Débit d'image à redemander quand le fichier obtenu (<paramref name="bytes"/>, pour
+    /// <paramref name="duration"/> secondes) dépasse nettement ce plan, ou null s'il convient. Sur
+    /// quelques secondes, l'encodeur de Windows n'a pas le temps de se régler et peut doubler le débit
+    /// demandé, <paramref name="asked"/> ; au-delà de <see cref="SettlingTime"/>, il le tient.
+    /// </summary>
+    public int? Corrected(int asked, long bytes, double duration)
+    {
+        if (duration is <= 0 or >= SettlingTime) return null;
+        var wanted = (double)VideoBitrate + AudioBitrate;
+        var obtained = bytes * 8 / duration;
+        return obtained <= wanted * 1.15 ? null : Math.Max(100_000, (int)(asked * wanted / obtained));
+    }
+
     /// <summary>La vidéo produite est-elle à garder ? Au moins un dixième de moins que l'original (tailles en octets).</summary>
     public static bool IsWorthwhile(long before, long after) => NativeMethods.bgm_video_worthwhile((ulong)Math.Max(before, 0), (ulong)Math.Max(after, 0));
 }
