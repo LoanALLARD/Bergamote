@@ -395,6 +395,13 @@ pub unsafe extern "C" fn bgm_video_plan(
     true
 }
 
+/// Vrai si la vidéo produite est assez légère pour être gardée : au moins un dixième de moins que
+/// l'original. Tailles en octets.
+#[no_mangle]
+pub extern "C" fn bgm_video_worthwhile(before: u64, after: u64) -> bool {
+    video::is_worthwhile(before, after)
+}
+
 /// « 42 % · encore 2 min » : part accomplie (0 à 1) et secondes écoulées.
 #[no_mangle]
 pub extern "C" fn bgm_progress_text(fraction: f64, elapsed: f64) -> *mut c_char {
@@ -562,6 +569,7 @@ mod tests {
             assert!(!bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000, true, c"strong".as_ptr(), plan.as_mut_ptr()));
             assert!(!bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000_000, true, c"autre".as_ptr(), plan.as_mut_ptr()));
             assert!(!bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000_000, true, c"strong".as_ptr(), ptr::null_mut()));
+            assert!(bgm_video_worthwhile(1000, 500) && !bgm_video_worthwhile(1000, 950));
             assert!(take(bgm_progress_text(0.5, 0.0)).starts_with("50"));
             assert!(take(bgm_saving_text(2_000_000, 1_000_000)).contains('→'));
         }

@@ -88,9 +88,11 @@ char *bgm_files_summary(const char *extensions_json, int64_t total_bytes);
  *   son (bits par seconde, 0 sans piste sonore). width et height : image à l'endroit ; frame_rate,
  *   duration (secondes) et size (octets) : 0 si inconnus ; level : "light", "medium", "strong".
  *   Faux s'il n'y a rien à gagner.
+ * bgm_video_worthwhile : vrai si la vidéo produite, au moins un dixième plus légère, est à garder.
  * bgm_progress_text : "42 % · encore 2 min". bgm_saving_text : "184 Mo → 41 Mo". */
 bool bgm_video_plan(uint32_t width, uint32_t height, double frame_rate, double duration, uint64_t size,
                     bool has_audio, const char *level, uint32_t *out);
+bool bgm_video_worthwhile(uint64_t before, uint64_t after);
 char *bgm_progress_text(double fraction, double elapsed);
 char *bgm_saving_text(uint64_t before, uint64_t after);
 

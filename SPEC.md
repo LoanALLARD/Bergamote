@@ -73,8 +73,8 @@ Videos:
   per pixel and frame, sound at 160 kbit/s), Medium (1280 px, 0.090, 128), Strong (854 px, 0.080, 96).
   Above 30 frames per second the bitrate grows with the square root of the rate. Sides are even and
   never larger than the original; mono sound gets half the sound bitrate.
-- No file when the result would weigh more than nine tenths of the original (computed beforehand),
-  or no less than it (compared afterwards).
+- No file when the result would weigh more than nine tenths of the original: computed beforehand from
+  the bitrates, then checked on the encoded file, since encoders do not always hold the bitrate.
 - Rotation is applied to the pixels, HDR (HLG, PQ) becomes BT.709 on the Mac and on Linux, the frame
   rate is kept, and no metadata is copied. Only the first video track and the first enabled sound track are kept.
 - The video is encoded aside (temporary folder of the app; hidden file next to the original on

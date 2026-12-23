@@ -89,6 +89,12 @@ pub fn plan(source: &Source, level: Level) -> Option<Plan> {
     Some(Plan { width, height, video_bitrate, audio_bitrate })
 }
 
+/// Le fichier produit vaut-il la peine d'être gardé ? Un encodeur ne tient pas toujours le débit
+/// demandé : sans cette règle, une vidéo déjà compressée le serait encore un peu à chaque fois.
+pub fn is_worthwhile(before: u64, after: u64) -> bool {
+    after > 0 && after as f64 <= before as f64 * WORTHWHILE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +135,14 @@ mod tests {
         // Cadence inconnue : 30 images par seconde.
         assert_eq!(at(0.0), at(30.0));
         assert_eq!(at(f64::NAN), at(30.0));
+    }
+
+    #[test]
+    fn a_small_gain_is_not_kept() {
+        assert!(is_worthwhile(1_000_000, 900_000));
+        assert!(!is_worthwhile(1_000_000, 900_001));
+        assert!(!is_worthwhile(1_000_000, 1_200_000));
+        assert!(!is_worthwhile(1_000_000, 0), "fichier vide");
     }
 
     #[test]

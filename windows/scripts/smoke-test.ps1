@@ -223,8 +223,7 @@ try {
     Check (Logged "action: compress \[medium\]") "dropping it starts the default level"
     Check (Logged $arrow) "the video is compressed, and what it saved is announced"
     $compressed = Join-Path $work "clip (compressed).mp4"
-    Check ((Test-Path $compressed) -and ((Get-Item $compressed).Length -lt (Get-Item $clip).Length)) "clip (compressed).mp4 is next to the original, and smaller"
-    if (Test-Path $compressed) { Write-Host "       $((Get-Item $clip).Length) -> $((Get-Item $compressed).Length) bytes" }
+    Check ((Test-Path $compressed) -and ((Get-Item $compressed).Length -lt (Get-Item $clip).Length)) "clip (compressed).mp4 is next to the original, and smaller ($((Get-Item $clip).Length), then $((Get-Item $compressed -ErrorAction SilentlyContinue).Length) bytes)"
 
     # Launching the app again while it runs opens its settings window.
     Start-Process -FilePath $exe -Wait

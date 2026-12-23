@@ -73,7 +73,7 @@ extension FileConverter {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("bergamote-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard try await VideoCompressor().compress(url, to: temporary, level: choice?.id ?? "medium", progress: progress),
-              Self.size(of: temporary) < Self.size(of: url)
+              bgm_video_worthwhile(UInt64(clamping: Self.size(of: url)), UInt64(clamping: Self.size(of: temporary)))
         else { return nil }
         let output = uniqueOutputURL(for: url, suffix: choice?.suffix ?? L("suffix.compressed"), type: .mpeg4Movie, extension: "mp4")
         do {

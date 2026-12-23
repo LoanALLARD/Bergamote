@@ -123,7 +123,7 @@ public sealed class WindowsFileConverter
         try
         {
             if (!await VideoCompressor.Compress(path, temporary, choice?.Id ?? "medium", progress, cancellation)
-                || new FileInfo(temporary).Length >= new FileInfo(path).Length)
+                || !VideoPlan.IsWorthwhile(new FileInfo(path).Length, new FileInfo(temporary).Length))
             {
                 return null;
             }

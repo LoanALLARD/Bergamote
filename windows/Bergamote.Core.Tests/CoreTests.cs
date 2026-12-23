@@ -346,6 +346,8 @@ public class CompressionTests
         Assert.Equal(new VideoPlan(480, 854, 983_808, 96_000), VideoPlan.For(1080, 1920, 30, 10, 20_000_000, true, "strong"));
         Assert.Equal(0, VideoPlan.For(1920, 1080, 30, 10, 20_000_000, false, "medium")!.Value.AudioBitrate);
         Assert.Null(VideoPlan.For(1080, 1920, 30, 10, 20_000, true, "strong"));   // rien à gagner
+        Assert.True(VideoPlan.IsWorthwhile(1000, 900));
+        Assert.False(VideoPlan.IsWorthwhile(1000, 950));
         Assert.StartsWith("50", new CompressionProgress(0, 0.5).Text(TimeSpan.FromSeconds(42)));
         Assert.Contains("encore 45 s", new CompressionProgress(0, 0.5).Text(TimeSpan.FromSeconds(42)));
     }

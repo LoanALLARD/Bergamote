@@ -250,7 +250,7 @@ impl Converter {
         let hidden = format!(".bergamote-{}-{}.mp4", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
         let temporary = output.with_file_name(hidden);
         let result = ffmpeg.compress(path, &temporary, &info, &plan, progress, cancelled);
-        let kept = result.is_ok() && file_size(&temporary) < file_size(path);
+        let kept = result.is_ok() && bergamote_core::video::is_worthwhile(file_size(path), file_size(&temporary));
         let moved = kept && std::fs::rename(&temporary, &output).is_ok();
         if !moved {
             let _ = std::fs::remove_file(&temporary);

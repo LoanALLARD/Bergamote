@@ -115,6 +115,10 @@ internal static partial class NativeMethods
         uint width, uint height, double frameRate, double duration, ulong size, [MarshalAs(UnmanagedType.U1)] bool hasAudio, string level, Span<uint> plan);
 
     [LibraryImport(Library)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool bgm_video_worthwhile(ulong before, ulong after);
+
+    [LibraryImport(Library)]
     internal static partial IntPtr bgm_progress_text(double fraction, double elapsed);
 
     [LibraryImport(Library)]

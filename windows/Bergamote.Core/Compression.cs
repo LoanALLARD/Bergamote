@@ -17,6 +17,9 @@ public readonly record struct VideoPlan(int Width, int Height, int VideoBitrate,
             ? new VideoPlan((int)plan[0], (int)plan[1], (int)plan[2], (int)plan[3])
             : null;
     }
+
+    /// <summary>La vidéo produite est-elle à garder ? Au moins un dixième de moins que l'original (tailles en octets).</summary>
+    public static bool IsWorthwhile(long before, long after) => NativeMethods.bgm_video_worthwhile((ulong)Math.Max(before, 0), (ulong)Math.Max(after, 0));
 }
 
 /// <summary>Avancement d'une compression : fichier en cours, à partir de 0, et part accomplie de l'ensemble.</summary>
