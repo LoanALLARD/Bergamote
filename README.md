@@ -196,7 +196,8 @@ Once a day, Bergamote asks GitHub for the number of its latest version. When the
 
 **Check now** and the switch for the daily check are in Settings.
 
-The check came with version 0.2.0: from 0.1.0, install the latest version by hand once.
+The check came with version 0.2.0: from 0.1.0, install the latest version by hand once. The
+one-click update on Windows comes with the version after 0.2.0; until then, it opens your browser there too.
 
 ### From source
 
