@@ -1,7 +1,7 @@
 ; Programme d'installation de Bergamote pour Windows (Inno Setup 6).
 ;
 ;   dotnet publish windows/Bergamote.Windows -c Release -r win-x64 --self-contained ... -o windows/publish
-;   iscc /DAppVersion=0.2.0 windows\installer\Bergamote.iss      -> windows\publish\Bergamote-Setup-0.2.0.exe
+;   iscc /DAppVersion=0.3.0 windows\installer\Bergamote.iss      -> windows\publish\Bergamote-Setup-0.3.0.exe
 ;
 ; Installation pour l'utilisateur courant, sans droits d'administrateur : l'app va dans
 ; %LOCALAPPDATA%\Programs\Bergamote, avec un raccourci dans le menu Démarrer.

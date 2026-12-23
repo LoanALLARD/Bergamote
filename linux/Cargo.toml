@@ -1,6 +1,6 @@
 [package]
 name = "bergamote"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Radial file converter: drag files, tap a key, drop them on a slice"
 license = "LicenseRef-Proprietary"

@@ -179,11 +179,11 @@ Download the `.deb` (Debian, Ubuntu 24.04 and later, Mint…) or the `.tar.gz` f
 distributions.
 
 ```bash
-sudo apt install ./bergamote_0.2.0_amd64.deb     # Debian and Ubuntu
+sudo apt install ./bergamote_0.3.0_amd64.deb     # Debian and Ubuntu
 ```
 
 ```bash
-tar xzf bergamote-0.2.0-linux-x86_64.tar.gz && bergamote-0.2.0-linux-x86_64/install.sh   # elsewhere, into ~/.local
+tar xzf bergamote-0.3.0-linux-x86_64.tar.gz && bergamote-0.3.0-linux-x86_64/install.sh   # elsewhere, into ~/.local
 ```
 
 Launch **Bergamote** from your applications menu: its settings open, and its icon appears in the
@@ -210,8 +210,8 @@ Once a day, Bergamote asks GitHub for the number of its latest version. When the
 
 **Check now** and the switch for the daily check are in Settings.
 
-The check came with version 0.2.0: from 0.1.0, install the latest version by hand once. The
-one-click update on Windows comes with the version after 0.2.0; until then, it opens your browser there too.
+The check came with version 0.2.0: from 0.1.0, install the latest version by hand once. On
+Windows, the one-click update came with 0.3.0: from 0.2.0, the update still opens your browser.
 
 ### From source
 
