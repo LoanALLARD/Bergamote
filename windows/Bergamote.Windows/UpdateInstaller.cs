@@ -44,11 +44,15 @@ internal sealed class UpdateInstaller(Func<bool> isConverting, Action quit) : IU
         quit();
     }
 
-    /// <summary>Supprime les installeurs téléchargés, une fois celui qui vient de servir terminé.</summary>
+    /// <summary>
+    /// Supprime les installeurs qui ont servi avant ce lancement, une fois celui qui vient de relancer
+    /// l'app terminé.
+    /// </summary>
     public static async Task CleanUp(TimeSpan delay)
     {
+        var launched = DateTime.UtcNow;
         await Task.Delay(delay);
-        Delete(Folder);
+        UpdateFile.DiscardOlderThan(Folder, launched);
     }
 
     /// <summary>Vidéos à moitié encodées, laissées par un arrêt brutal. À appeler au lancement, avant toute compression.</summary>

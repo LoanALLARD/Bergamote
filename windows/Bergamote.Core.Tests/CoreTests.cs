@@ -291,6 +291,39 @@ public class UpdateTests
         }
     }
 
+    [Fact]
+    public async Task TidyingUpSparesTheDownloadInProgress()
+    {
+        var folder = Directory.CreateTempSubdirectory("bergamote-update-").FullName;
+        try
+        {
+            var used = Path.Combine(folder, "Bergamote-0.2.0-setup.exe");
+            File.WriteAllText(used, "ancien");
+            File.SetLastWriteTimeUtc(used, DateTime.UtcNow.AddMinutes(-5));
+            var launched = DateTime.UtcNow.AddSeconds(-1);
+            // Le ménage tombe au pire moment : pendant le téléchargement, puis juste avant de lancer l'installeur.
+            var path = await UpdateFile.Save(new Interrupted(Setup, () => UpdateFile.DiscardOlderThan(folder, launched)), Published(Setup), folder);
+            UpdateFile.DiscardOlderThan(folder, launched);
+            Assert.Equal([path], Directory.GetFiles(folder));
+            Assert.Equal(Setup, File.ReadAllBytes(path));
+            UpdateFile.DiscardOlderThan(Path.Combine(folder, "absent"), launched);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>Un téléchargement pendant lequel il se passe autre chose, à chaque lecture.</summary>
+    private sealed class Interrupted(byte[] content, Action meanwhile) : MemoryStream(content)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellation = default)
+        {
+            meanwhile();
+            return base.ReadAsync(buffer, cancellation);
+        }
+    }
+
     /// <summary>Un serveur qui se tait.</summary>
     private sealed class Silence : MemoryStream
     {

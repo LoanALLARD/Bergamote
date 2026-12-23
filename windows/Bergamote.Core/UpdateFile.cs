@@ -62,8 +62,34 @@ public static class UpdateFile
         }
         catch
         {
-            File.Delete(partial);
+            Discard(partial);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Efface les fichiers de <paramref name="folder"/> écrits avant <paramref name="limit"/> (UTC) : les
+    /// installeurs qui ont déjà servi, jamais celui qu'on est en train de télécharger. Le dossier reste :
+    /// un téléchargement peut s'y ouvrir à tout moment.
+    /// </summary>
+    public static void DiscardOlderThan(string folder, DateTime limit)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var file in Directory.GetFiles(folder))
+        {
+            if (File.GetLastWriteTimeUtc(file) < limit) Discard(file);
+        }
+    }
+
+    private static void Discard(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Encore utilisé, ou déjà parti : ce sera pour le prochain lancement.
         }
     }
 }

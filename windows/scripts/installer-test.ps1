@@ -103,8 +103,9 @@ if ($setup) {
             $now = Get-Content $settings -Raw | ConvertFrom-Json
             Check ($now.ConversionKey -eq $kept.ConversionKey -and $now.LastUpdateCheck -eq $kept.LastUpdateCheck) "its settings were kept"
             $deadline = (Get-Date).AddSeconds(40)
-            while ((Test-Path (Join-Path $data "updates")) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-            Check (-not (Test-Path (Join-Path $data "updates"))) "the downloaded setup program is cleaned up"
+            $left = { @(Get-ChildItem (Join-Path $data "updates") -File -ErrorAction SilentlyContinue).Count }
+            while ((& $left) -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            Check ((& $left) -eq 0) "the downloaded setup program is cleaned up"
             $errors = Join-Path $data "bergamote.log"
             Check (-not (Test-Path $errors)) "no error was logged"
             if (Test-Path $errors) { Get-Content $errors | Select-Object -First 20 | Write-Host }
