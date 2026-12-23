@@ -104,6 +104,7 @@ public sealed class ResizeWindowTests
             finally
             {
                 window.Close();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
             }
         });
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
