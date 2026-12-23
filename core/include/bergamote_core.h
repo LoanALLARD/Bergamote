@@ -83,6 +83,17 @@ char *bgm_unique_output_path(const char *source, const char *suffix, const char 
 char *bgm_created_summary(uint32_t count);
 char *bgm_files_summary(const char *extensions_json, int64_t total_bytes);
 
+/* Vidéos (core/src/video.rs) : toujours du H.264 et de l'AAC dans un fichier MP4.
+ * bgm_video_plan : écrit dans out quatre entiers, largeur, hauteur, débit de l'image et débit du
+ *   son (bits par seconde, 0 sans piste sonore). width et height : image à l'endroit ; frame_rate,
+ *   duration (secondes) et size (octets) : 0 si inconnus ; level : "light", "medium", "strong".
+ *   Faux s'il n'y a rien à gagner.
+ * bgm_progress_text : "42 % · encore 2 min". bgm_saving_text : "184 Mo → 41 Mo". */
+bool bgm_video_plan(uint32_t width, uint32_t height, double frame_rate, double duration, uint64_t size,
+                    bool has_audio, const char *level, uint32_t *out);
+char *bgm_progress_text(double fraction, double elapsed);
+char *bgm_saving_text(uint64_t before, uint64_t after);
+
 /* Mises à jour (core/src/update.rs). Le cœur ne se connecte à rien : l'app interroge
  * bgm_update_endpoint (chaîne statique) et lui confie la réponse.
  * bgm_update_read : {"version":"0.2.0","url":"https://…","sha256":"…","size":123}, NULL si la

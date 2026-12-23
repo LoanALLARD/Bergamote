@@ -44,6 +44,7 @@ internal sealed class BergamoteApp(EventWaitHandle showSettings) : Application
         // la langue choisie.
         AppLanguage.Apply(settings.Language);
         settings.Changed += () => AppLanguage.Apply(settings.Language);
+        UpdateInstaller.DiscardUnfinishedVideos();
         controller = new WheelController(settings);
         updates = new UpdateChecker(
             settings, UpdateSource.CurrentVersion, UpdateSource.Package, UpdateSource.Fetch,

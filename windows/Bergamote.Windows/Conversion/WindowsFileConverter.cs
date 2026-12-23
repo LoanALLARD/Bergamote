@@ -22,7 +22,8 @@ public sealed class WindowsFileConverter
     /// </summary>
     public static readonly PlatformAbilities Abilities = new(
         ["png", "jpeg", "tiff", "gif", "bmp"],
-        ["convert_images", "render_pages", "extract_text", "ocr", "compress", "resize", "strip_metadata", "merge_pdf"]);
+        ["convert_images", "render_pages", "extract_text", "ocr", "compress", "compress_video", "resize", "strip_metadata", "merge_pdf"],
+        VideoCompressor.Formats);
 
     public string? OutputDirectory { get; init; }
     public double ImageQuality { get; init; } = 0.85;
@@ -97,6 +98,45 @@ public sealed class WindowsFileConverter
         var output = Output(path, suffix, kept ? Path.GetExtension(path).TrimStart('.') : format);
         ImageCodec.Save(image, output, format, ImageQuality);
         return output;
+    }
+
+    /// <summary>
+    /// Compresse des vidéos (et des images, au même niveau) en rendant compte de l'avancement.
+    /// Annulable : le fichier en cours est abandonné, ceux déjà créés restent.
+    /// </summary>
+    public Task<CompressionReport> Compress(
+        IReadOnlyList<string> paths, FileChoice? choice, Action<CompressionProgress> progress, CancellationToken cancellation) =>
+        CompressionQueue.Run(paths, async (path, report, token) => FileActionCatalog.InputForPath(path).Category == FileCategory.Video
+            ? await CompressVideo(path, choice, report, token)
+            : await StaTask.Run(() => Compress(path, choice)), progress, cancellation);
+
+    /// <summary>
+    /// La vidéo est encodée à l'écart, puis posée à côté de l'original une fois complète : on ne voit
+    /// jamais un fichier à moitié écrit. Null si la compression ne gagne rien.
+    /// </summary>
+    private async Task<string?> CompressVideo(string path, FileChoice? choice, Action<double> progress, CancellationToken cancellation)
+    {
+        // Pas le dossier temporaire du système : son chemin abrégé (« NOM~1 ») gêne les API de Windows.
+        var workshop = Path.Combine(Path.GetDirectoryName(ErrorLog.FilePath)!, "videos");
+        Directory.CreateDirectory(workshop);
+        var temporary = Path.Combine(workshop, $"{Guid.NewGuid():N}.mp4");
+        try
+        {
+            if (!await VideoCompressor.Compress(path, temporary, choice?.Id ?? "medium", progress, cancellation)
+                || new FileInfo(temporary).Length >= new FileInfo(path).Length)
+            {
+                return null;
+            }
+            var output = Output(path, choice?.Suffix ?? AppLanguage.Text("suffix.compressed"), "mp4");
+            File.Move(temporary, output);
+            return output;
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (IOException) { }   // encore tenu par l'encodeur annulé : effacé au prochain lancement
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     /// <summary>

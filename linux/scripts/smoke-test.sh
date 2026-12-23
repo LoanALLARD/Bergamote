@@ -28,6 +28,7 @@ sleep 1
 convert -size 400x300 gradient:blue-yellow "$WORK/photo.png"
 mkdir -p "$WORK/files"
 convert -size 300x200 gradient:red-white "$WORK/files/scan.png"
+mkdir -p "$WORK/films" && cp ../tests/media/portrait.mov "$WORK/films/clip.mov"
 
 # Mises à jour : un GitHub de remplacement, sur cette machine, annonce une version 9.9.9 ; un
 # navigateur de remplacement note l'adresse qu'on lui demande d'ouvrir.
@@ -44,10 +45,15 @@ printf '[Desktop Entry]\nType=Application\nName=Browser\nExec=%s %%u\nMimeType=x
 printf '[Default Applications]\nx-scheme-handler/https=browser.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
 
 dbus-run-session -- bash -s <<INNER
+# Attendre ce dont on a besoin, plutôt qu'une durée fixe : le test tient aussi sur une machine lente.
+# find_window --name|--class <motif> : la fenêtre, dès qu'elle est à l'écran.
+find_window() { for attempt in \$(seq 1 100); do found=\$(xdotool search --onlyvisible "\$1" "\$2" 2>/dev/null | tail -n 1); [ -n "\$found" ] && { echo "\$found"; return; }; sleep 0.2; done; }
+# logged <texte> : jusqu'à ce que l'app l'ait écrit dans son journal.
+logged() { for attempt in \$(seq 1 100); do grep -qe "\$1" "$OUT/bergamote.log" && return; sleep 0.2; done; }
 "$BIN/bergamote" --background 2> "$OUT/bergamote.log" &
 "$BIN/examples/drag_source" "$WORK/photo.png" 2> "$OUT/drag_source.log" &
-sleep 3
-window=\$(xdotool search --name "Source de glisser" | head -n 1)
+logged "démarrée"
+window=\$(find_window --name "Source de glisser")
 xdotool windowmove "\$window" 60 60
 sleep 0.5
 
@@ -78,8 +84,8 @@ import -window root "$OUT/5-after.png"
 
 # Relancer l'app pendant qu'elle tourne ouvre ses réglages.
 "$BIN/bergamote" 2>> "$OUT/bergamote.log"
-sleep 1.5
-xdotool search --name "Réglages de Bergamote" > "$OUT/settings-window.txt" || true
+find_window --name "Réglages de Bergamote" > "$OUT/settings-window.txt"
+sleep 0.8
 import -window root "$OUT/6-settings.png"
 # Les clics sont repérés par rapport à la fenêtre des réglages : le gestionnaire de fenêtres la
 # place où il veut.
@@ -94,8 +100,8 @@ cp "$XDG_CONFIG_HOME/autostart/bergamote.desktop" "$OUT/autostart.desktop" 2>/de
 xdotool mousemove --window "\$settings" 359 239 click 1
 sleep 0.6
 xdotool key Down Down Return
-sleep 1.2
-xdotool search --name "Bergamote Settings" > "$OUT/settings-english.txt" || true
+find_window --name "Bergamote Settings" > "$OUT/settings-english.txt"
+sleep 0.8
 import -window root "$OUT/7-settings-english.png"
 
 # « Update to 9.9.9 » ouvre le téléchargement dans le navigateur.
@@ -110,8 +116,8 @@ xdotool key alt+F4 # referme les réglages
 sleep 0.5
 pkill -f drag_source
 pcmanfm --no-desktop "$WORK/files" >/dev/null 2>&1 &
-sleep 4
-manager=\$(xdotool search --class pcmanfm | tail -n 1)
+manager=\$(find_window --class pcmanfm)
+sleep 1.5
 xdotool windowsize "\$manager" 520 420
 xdotool windowmove "\$manager" 40 40
 sleep 1
@@ -127,7 +133,8 @@ for step in \$(seq 1 11); do xdotool mousemove \$((643 + step * 10)) \$((397 - s
 sleep 0.4
 import -window root "$OUT/5c-tools-slice.png"
 xdotool mouseup 1
-sleep 2
+logged "éditeur : resize"
+sleep 1
 pkill pcmanfm
 sleep 0.5
 
@@ -158,6 +165,34 @@ import -window root "$OUT/5g-editor-done.png"
 sleep 2
 xdotool search --onlyvisible --class bergamote > "$OUT/editor-after.txt" || true
 import -window root "$OUT/8-after.png"
+
+# Une vidéo, avec Ctrl : « Compress » est seule sur la roue ; la fenêtre d'avancement prend le
+# relais, sans prendre le clavier à la fenêtre où l'on travaille.
+"$BIN/examples/drag_source" "$WORK/films/clip.mov" 2>> "$OUT/drag_source.log" &
+window=\$(find_window --name "Source de glisser")
+xdotool windowmove "\$window" 60 60
+sleep 0.5
+xdotool mousemove 200 180 mousedown 1
+for step in \$(seq 1 20); do xdotool mousemove \$((200 + step * 22)) \$((180 + step * 11)); sleep 0.03; done
+sleep 0.4
+xdotool keydown ctrl; sleep 0.15; xdotool keyup ctrl
+sleep 0.3
+xdotool mousemove 642 401; sleep 0.2; xdotool mousemove 640 400
+sleep 0.8
+for step in \$(seq 1 11); do xdotool mousemove 640 \$((400 - step * 10)); sleep 0.03; done
+sleep 0.4
+import -window root "$OUT/9-video-wheel.png"
+xdotool getactivewindow > "$OUT/focus-before.txt"
+xdotool mouseup 1
+sleep 0.8
+import -window root "$OUT/9b-video-progress.png"
+xdotool search --onlyvisible --class bergamote > "$OUT/progress-window.txt" || true
+xdotool getactivewindow > "$OUT/focus-during.txt"
+for attempt in \$(seq 1 40); do grep -q "→" "$OUT/bergamote.log" && break; sleep 0.25; done
+sleep 0.5
+import -window root "$OUT/9c-video-done.png"
+sleep 6
+xdotool search --onlyvisible --class bergamote > "$OUT/progress-after.txt" || true
 INNER
 
 status=0
@@ -181,6 +216,13 @@ check "action : resize \[75x100\]" "le cadre tiré à la souris et la largeur ta
 check "résultat : 1 file created" "le résultat est annoncé en anglais"
 if [ "$(identify -format '%wx%h' "$WORK/files/scan (75x100).png" 2>/dev/null)" = "75x100" ]; then echo "ok    scan (75x100).png est créé à côté de l'original, recadré puis réduit"; else echo "ÉCHEC scan (75x100).png absent ou à la mauvaise taille"; ls "$WORK/files"; status=1; fi
 if [ ! -s "$OUT/editor-after.txt" ]; then echo "ok    l'écran se referme une fois le fichier créé"; else echo "ÉCHEC l'écran de redimensionnement est resté ouvert"; status=1; fi
+check "parts : compress$" "une vidéo n'a que « Compress » sur sa roue"
+check "action : compress \[medium\]" "le dépôt lance la compression au niveau par défaut"
+if [ -s "$OUT/progress-window.txt" ]; then echo "ok    une fenêtre montre l'avancement"; else echo "ÉCHEC pas de fenêtre d'avancement"; status=1; fi
+if cmp -s "$OUT/focus-before.txt" "$OUT/focus-during.txt"; then echo "ok    elle ne prend pas le clavier"; else echo "ÉCHEC la fenêtre d'avancement a pris le clavier"; status=1; fi
+check "résultat : 1 file created next to the original · .* → " "le résultat dit ce qui a été gagné"
+if [ "$(ffprobe -v error -select_streams v -show_entries stream=codec_name,width,height -of csv=p=0 "$WORK/films/clip (compressed).mp4" 2>/dev/null)" = "h264,720,1280" ]; then echo "ok    clip (compressed).mp4 est créé à côté de l'original, à l'endroit"; else echo "ÉCHEC vidéo compressée absente ou inattendue"; ls -la "$WORK/films"; status=1; fi
+if [ ! -s "$OUT/progress-after.txt" ]; then echo "ok    la fenêtre se referme toute seule"; else echo "ÉCHEC la fenêtre d'avancement est restée ouverte"; status=1; fi
 if [ -s "$WORK/photo.jpeg" ]; then echo "ok    photo.jpeg est créé à côté de l'original"; else echo "ÉCHEC photo.jpeg absent"; status=1; fi
 [ "$status" -eq 0 ] || { echo "--- journal ---"; cat "$OUT/bergamote.log" "$OUT/drag_source.log"; }
 pkill -f "$BIN/bergamote" 2>/dev/null; pkill Xvfb 2>/dev/null; kill "$github" 2>/dev/null

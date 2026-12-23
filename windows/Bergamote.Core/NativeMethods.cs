@@ -108,6 +108,18 @@ internal static partial class NativeMethods
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial IntPtr bgm_files_summary(string extensionsJson, long totalBytes);
 
+    /// <summary>Écrit quatre entiers : largeur, hauteur, débit de l'image et débit du son.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool bgm_video_plan(
+        uint width, uint height, double frameRate, double duration, ulong size, [MarshalAs(UnmanagedType.U1)] bool hasAudio, string level, Span<uint> plan);
+
+    [LibraryImport(Library)]
+    internal static partial IntPtr bgm_progress_text(double fraction, double elapsed);
+
+    [LibraryImport(Library)]
+    internal static partial IntPtr bgm_saving_text(ulong before, ulong after);
+
     [LibraryImport(Library)]
     internal static partial IntPtr bgm_update_endpoint();
 

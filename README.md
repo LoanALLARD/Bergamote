@@ -69,7 +69,8 @@ Windows and Linux versions, built on the same core, are in preview.
 
 - 🎯 **Radial menu anywhere.** Drag files from Finder or any app, tap ⇧ or ⌘ (or hold it before you start dragging), drop on a slice.
 - 🔄 **Conversions.** Images to PNG, JPEG, HEIC, AVIF, TIFF, GIF, BMP or PDF; PDF pages to images; Word, RTF and text to PDF and back.
-- 🗜 **Compression.** Photos resized and re-encoded at one of three levels, PDF images optimized; nothing is written if there is nothing to gain.
+- 🗜 **Compression.** Photos and videos reduced at one of three levels, PDF images optimized; nothing is written if there is nothing to gain.
+- 🎬 **Videos.** Any video becomes a lighter `.mp4` that plays everywhere, the right way up. A small window shows the progress and the time left while you keep working.
 - 📐 **Resize and crop.** Drop images on Resize and a screen opens: drag a frame over the preview to crop, freely or at 1:1, 4:3, 3:2 or 16:9, and type the final width or height. Images are never enlarged, and keep their format.
 - 🕶 **Anonymization.** Strips EXIF, GPS location and camera data from photos, author and title from PDFs, while keeping photos the right way up.
 - 🔎 **Searchable PDFs and text.** Adds an invisible OCR text layer to scans, or extracts the text of any document, with Apple's on-device Vision OCR.
@@ -92,10 +93,21 @@ The slices adapt to the files you drag. A format macOS cannot write on your syst
 | | Images and PDFs together | PDF (merged) · TXT |
 | **Tools** (⌘) | Images | Compress · Resize · Anonymize · Searchable · Merge · Text |
 | | PDF | Compress · Anonymize · Searchable · Merge · Text |
+| | Videos | Compress |
 | | Word, RTF, text | Text |
 
-**Compress**, for images, opens a second ring when you hover it: Light, **Medium** or Strong. Drop
-the files on a level, or on the slice itself for Medium (the tinted one).
+**Compress**, for images and videos, opens a second ring when you hover it: Light, **Medium** or
+Strong. Drop the files on a level, or on the slice itself for Medium (the tinted one).
+
+| Level | Longest side of a photo | Longest side of a video | A minute of 1080p video, about |
+|---|---|---|---|
+| Light | 3840 px | 1920 px | 48 MB |
+| **Medium** | 2560 px | 1280 px | 20 MB |
+| Strong | 1600 px | 854 px | 8 MB |
+
+Videos come out as H.264 and AAC in an `.mp4`. Sideways phone footage is turned upright, HDR becomes
+standard color, and the place and the device it was filmed with are not copied. A window shows the
+progress; closing it cancels and leaves nothing behind.
 
 **Resize** has no ready-made sizes: dropping images on it opens a screen.
 
@@ -118,7 +130,7 @@ slices it could not run are not offered.
 | Images written | PNG, JPEG, HEIC, AVIF, TIFF, GIF, BMP | PNG, JPEG, TIFF, GIF, BMP | PNG, JPEG, WebP, TIFF, GIF, BMP |
 | PDF pages to images | ✓ | ✓ | ✓ |
 | Images and PDFs to one PDF | ✓ | ✓ | ✓ |
-| Compress | images, PDF | images | images |
+| Compress | images, videos, PDF | images, videos | images, videos (with FFmpeg) |
 | Resize and crop | images | images | images |
 | Anonymize | images, PDF | images, PDF | images, PDF |
 | Text from PDF and Office files | ✓ | ✓ | ✓ |
@@ -127,7 +139,8 @@ slices it could not run are not offered.
 | Word, RTF, text to PDF and back | ✓ | | |
 
 On Windows, HEIC, WebP and AVIF files can be read when their Microsoft Store image extensions are
-installed.
+installed. Videos are read by the system itself: MP4 and MOV everywhere, plus AVI, WMV and MKV on
+Windows; on Linux, everything FFmpeg knows.
 
 ## Download and install
 
@@ -182,6 +195,7 @@ Launching it again reopens the settings.
   detects Wayland.
 - **OCR is optional.** Install `tesseract-ocr` (and `tesseract-ocr-fra` for French) to get text
   from images and searchable PDFs; without it those slices are not offered.
+- **So is video.** Install `ffmpeg` to compress videos. The `.deb` brings both along by default.
 
 ### Updates
 
@@ -246,11 +260,11 @@ cargo run --release --manifest-path linux/Cargo.toml
 core/      Rust: gesture state machine, wheel geometry, slice catalog, file naming,
            every text in English and French, click sound, update rules. C ABI in core/include.
 mac/       Swift 6 menu bar app. Links the core as an XCFramework; conversions with
-           ImageIO, PDFKit, CoreText and Vision.
+           ImageIO, AVFoundation, PDFKit, CoreText and Vision.
 windows/   C# / .NET 8 notification-area app (WPF). Calls the core with P/Invoke;
-           conversions with WIC, Windows.Data.Pdf, Windows OCR, PDFsharp and PdfPig.
+           conversions with WIC, Windows.Media, Windows.Data.Pdf, Windows OCR, PDFsharp and PdfPig.
 linux/     Rust app (GTK 4, X11) that uses the core as a crate; conversions in pure
-           Rust (image, lopdf, hayro, pdf-extract), OCR through Tesseract.
+           Rust (image, lopdf, hayro, pdf-extract), OCR through Tesseract, video through FFmpeg.
 docs/      The website.
 ```
 
@@ -268,8 +282,8 @@ docs/      The website.
 - **Sandbox-friendly file access.** Dropping files on the wheel grants the sandboxed app access to
   exactly those files. Writing the result next to them needs one folder permission, asked once and
   stored as a security-scoped bookmark.
-- **System frameworks only.** Conversions use ImageIO, PDFKit, CoreText and AppKit, and OCR uses
-  Vision: no bundled converters, no external services, a small universal binary.
+- **System frameworks only.** Conversions use ImageIO, AVFoundation, PDFKit, CoreText and AppKit, and
+  OCR uses Vision: no bundled converters, no external services, a small universal binary.
 
 ## Privacy
 
@@ -333,7 +347,7 @@ Windows and Linux, `BERGAMOTE_UPDATE_URL` replaces the address the update check 
 - Notarized, signed releases on the Mac and a signed Windows installer
 - Updates installed in one click on the Mac too, once releases are notarized
 - In the resize screen: a frame turned against the image (9:16 in a landscape photo), and a preview of each image of a batch
-- Video compression, and GIF to and from MP4
+- GIF to and from MP4
 - PDF compression on Windows and Linux, searchable PDFs on Windows
 - A gesture that works under Wayland
 

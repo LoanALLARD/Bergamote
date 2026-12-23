@@ -4,12 +4,13 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use bergamote_core::catalog::{self, Action};
+use bergamote_core::catalog::{self, Action, Choice};
 use bergamote_core::detector::WheelKind;
 use bergamote_core::i18n::Language;
 use bergamote_core::sizing::{self, Edit, Frame, Side};
-use bergamote_linux::convert::{abilities, Converter, Tesseract};
+use bergamote_linux::convert::{abilities, CompressionError, Converter, Ffmpeg, Tesseract};
 use image::{DynamicImage, Rgb, RgbImage, Rgba, RgbaImage};
 use lopdf::{dictionary, Document, Object, Stream};
 
@@ -42,7 +43,7 @@ fn converter() -> Converter {
 /// La part d'identifiant `id` que le camembert propose pour ces fichiers.
 fn action(kind: WheelKind, id: &str, files: &[&Path]) -> Action {
     let inputs: Vec<_> = files.iter().map(|f| catalog::input_for_extension(&f.extension().unwrap().to_string_lossy())).collect();
-    let actions = catalog::actions(kind, &inputs, &abilities(false), Language::French);
+    let actions = catalog::actions(kind, &inputs, &abilities(false, false), Language::French);
     actions.into_iter().find(|a| a.id == id).unwrap_or_else(|| panic!("pas de part {id}"))
 }
 
@@ -244,7 +245,7 @@ fn file_suffixes_follow_the_language() {
     noise(400, 300).save(&photo).unwrap();
     let english = Converter { language: Language::English, tesseract: None, ..Converter::default() };
     // Les parts, et avec elles les suffixes de leurs choix, sont demandées dans la langue de l'app.
-    let tools = catalog::actions(WheelKind::Tools, &[catalog::input_for_extension("png")], &abilities(false), Language::English);
+    let tools = catalog::actions(WheelKind::Tools, &[catalog::input_for_extension("png")], &abilities(false, false), Language::English);
     let compressed = english.perform(&tools[0], std::slice::from_ref(&photo)).unwrap();
     assert_eq!(compressed, [folder.path("photo (compressed).jpeg")]);
     let anonymous = english.perform(tools.iter().find(|a| a.id == "strip_metadata").unwrap(), std::slice::from_ref(&photo)).unwrap();
@@ -373,14 +374,14 @@ fn wheel_offers_only_what_this_system_can_do() {
     let image = [catalog::input_for_extension("jpg")];
     let titles = |actions: Vec<Action>| actions.into_iter().map(|a| a.title).collect::<Vec<_>>();
     // Sans Tesseract : ni « Texte » ni « Cherchable » pour une image.
-    assert_eq!(titles(catalog::actions(WheelKind::Tools, &image, &abilities(false), Language::French)), ["Compresser", "Redimensionner", "Anonymiser"]);
+    assert_eq!(titles(catalog::actions(WheelKind::Tools, &image, &abilities(false, false), Language::French)), ["Compresser", "Redimensionner", "Anonymiser"]);
     assert_eq!(
-        titles(catalog::actions(WheelKind::Tools, &image, &abilities(true), Language::English)),
+        titles(catalog::actions(WheelKind::Tools, &image, &abilities(true, false), Language::English)),
         ["Compress", "Resize", "Anonymize", "Searchable", "Text"]
     );
-    assert_eq!(titles(catalog::actions(WheelKind::Conversion, &image, &abilities(false), Language::French)), ["PNG", "WEBP", "TIFF", "GIF", "BMP", "PDF"]);
+    assert_eq!(titles(catalog::actions(WheelKind::Conversion, &image, &abilities(false, false), Language::French)), ["PNG", "WEBP", "TIFF", "GIF", "BMP", "PDF"]);
     // Un format que la crate `image` ne lit pas : pas de camembert.
-    assert!(catalog::actions(WheelKind::Conversion, &[catalog::input_for_extension("heic")], &abilities(false), Language::French).is_empty());
+    assert!(catalog::actions(WheelKind::Conversion, &[catalog::input_for_extension("heic")], &abilities(false, false), Language::French).is_empty());
     // Sans OCR, une image seule ne peut pas donner de texte : l'erreur le dit.
     let folder = Folder::new("ocr");
     let scan = folder.path("scan.png");
@@ -402,7 +403,7 @@ fn recognizes_text_when_tesseract_is_installed() {
     let converter = Converter { language: Language::French, tesseract: Some(tesseract), ..Converter::default() };
     let with_ocr = |kind, id: &str, file: &Path| {
         let input = [catalog::input_for_extension(&file.extension().unwrap().to_string_lossy())];
-        catalog::actions(kind, &input, &abilities(true), Language::French).into_iter().find(|a| a.id == id).unwrap()
+        catalog::actions(kind, &input, &abilities(true, false), Language::French).into_iter().find(|a| a.id == id).unwrap()
     };
 
     // Une page de texte rendue en image : un « scan ».
@@ -427,4 +428,89 @@ fn recognizes_text_when_tesseract_is_installed() {
     assert!(fs::read_to_string(&extracted[0]).unwrap().contains("Bonjour Bergamote"));
     let searchable = converter.perform(&with_ocr(WheelKind::Tools, "make_searchable", &image_only), std::slice::from_ref(&image_only)).unwrap();
     assert!(pdf_extract::extract_text(&searchable[0]).unwrap().contains("Bonjour"));
+}
+
+/// La vidéo de test, commune aux trois systèmes : 1,5 s filmée « au téléphone », 1280 × 720 avec une
+/// rotation, donc 720 × 1280 à l'endroit ; haut rouge, bas bleu, du son, et un lieu dans ses métadonnées.
+fn sample_video(folder: &Folder, name: &str) -> PathBuf {
+    let path = folder.path(name);
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/portrait.mov"), &path).unwrap();
+    path
+}
+
+fn video_level(id: &str) -> Choice {
+    let actions = catalog::actions(WheelKind::Tools, &[catalog::input_for_extension("mov")], &abilities(false, true), Language::French);
+    assert_eq!(actions.len(), 1);
+    actions[0].options.iter().find(|choice| choice.id == id).unwrap().clone()
+}
+
+fn names(folder: &Folder) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(&folder.0).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn compresses_videos_when_ffmpeg_is_installed() {
+    let Some(ffmpeg) = Ffmpeg::find() else {
+        eprintln!("FFmpeg absent : test ignoré");
+        return;
+    };
+    let folder = Folder::new("video");
+    // Un nom piégeux pour une ligne de commande.
+    let video = sample_video(&folder, "-y 12:30 été.mov");
+    let converter = Converter { ffmpeg: Some(ffmpeg.clone()), ..converter() };
+    let seen = std::cell::RefCell::new(Vec::new());
+    let go = AtomicBool::new(false);
+    let report = converter.compress_all(std::slice::from_ref(&video), Some(&video_level("strong")), &|index, fraction| seen.borrow_mut().push((index, fraction)), &go).unwrap();
+    assert_eq!(report.outputs, [folder.path("-y 12:30 été (compressé).mp4")]);
+    assert!(report.after < report.before / 3, "{report:?}");
+    let info = ffmpeg.probe(&report.outputs[0]).unwrap();
+    assert_eq!((info.source.width, info.source.height, info.source.has_audio), (480, 854, true));
+    assert!((info.source.duration - 1.5).abs() < 0.1 && (info.source.frame_rate - 30.0).abs() < 0.5);
+    let mentions = |path: &Path| fs::read(path).unwrap().windows(8).any(|bytes| bytes == b"+48.8584");
+    assert!(mentions(&video) && !mentions(&report.outputs[0]), "le lieu de tournage n'est pas recopié");
+
+    // À l'endroit : rouge en haut, bleu en bas.
+    let frame = folder.path("image.png");
+    let status = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-ss", "0.5", "-i"]).arg(&report.outputs[0]).args(["-frames:v", "1"]).arg(&frame).status().unwrap();
+    assert!(status.success());
+    let frame_image = image::open(&frame).unwrap().to_rgb8();
+    let (top, bottom) = (frame_image.get_pixel(40, 60).0, frame_image.get_pixel(40, 820).0);
+    assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+    assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+    fs::remove_file(&frame).unwrap();
+
+    let seen = seen.into_inner();
+    assert!(seen.len() > 1 && seen.windows(2).all(|pair| pair[0].1 <= pair[1].1) && seen.last().unwrap().1 > 0.99, "{seen:?}");
+    // Déjà compressée : rien à gagner, aucun fichier.
+    let again = converter.compress_all(&report.outputs, Some(&video_level("strong")), &|_, _| (), &go).unwrap();
+    assert!(again.outputs.is_empty());
+    assert_eq!(names(&folder).len(), 2);
+}
+
+#[test]
+fn a_cancelled_or_broken_video_leaves_nothing_behind() {
+    let Some(ffmpeg) = Ffmpeg::find() else { return };
+    let folder = Folder::new("video-cancel");
+    let video = sample_video(&folder, "vacances.mov");
+    let converter = Converter { ffmpeg: Some(ffmpeg), ..converter() };
+    let cancelled = AtomicBool::new(false);
+    // Annulée dès le début du travail.
+    let result = converter.compress_all(std::slice::from_ref(&video), Some(&video_level("light")), &|_, _| cancelled.store(true, Ordering::Relaxed), &cancelled);
+    assert_eq!(result, Err(CompressionError::Cancelled));
+    assert_eq!(names(&folder), ["vacances.mov"]);
+
+    let broken = folder.path("abîmée.mp4");
+    fs::write(&broken, "pas une vidéo").unwrap();
+    let Err(CompressionError::Failed(error)) = converter.compress_all(&[broken], None, &|_, _| (), &AtomicBool::new(false)) else { panic!() };
+    assert_eq!(error.to_string(), "Linux ne sait pas lire la vidéo « abîmée.mp4 »");
+    assert_eq!(names(&folder), ["abîmée.mp4", "vacances.mov"]);
+}
+
+#[test]
+fn videos_need_ffmpeg() {
+    let video = [catalog::input_for_extension("mkv")];
+    assert!(catalog::actions(WheelKind::Tools, &video, &abilities(true, false), Language::French).is_empty());
+    assert_eq!(catalog::actions(WheelKind::Tools, &video, &abilities(false, true), Language::French)[0].title, "Compresser");
 }

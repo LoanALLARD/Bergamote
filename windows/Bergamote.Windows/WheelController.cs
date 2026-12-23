@@ -140,6 +140,12 @@ internal sealed class WheelController : IDisposable
             OpenEditor(action, files);
             return;
         }
+        // Une vidéo prend du temps : une petite fenêtre d'avancement prend le relais.
+        if (action.Operation == FileOperation.Compress && inputs.Any(input => input.Category == FileCategory.Video))
+        {
+            CompressVideos(action, choice, files);
+            return;
+        }
         window.ShowStatus(WheelState.Working, action.Title);
         var (created, message) = await Convert(action, files, choice, edit: null, detail: choice?.Id);
         Finish(created ? WheelState.Done : WheelState.Failed, message);
@@ -163,6 +169,24 @@ internal sealed class WheelController : IDisposable
         {
             ErrorLog.Write(error);
             return (false, error is ConversionException ? error.Message : AppLanguage.Text("error.failed", ("reason", error.Message)));
+        }
+        finally
+        {
+            conversions--;
+        }
+    }
+
+    private async void CompressVideos(FileAction action, FileChoice? choice, IReadOnlyList<string> files)
+    {
+        DebugLog.Write($"action: {action.Id}{(choice is null ? "" : $" [{choice.Id}]")}");
+        Hide();
+        conversions++;
+        try
+        {
+            var message = await new CompressionWindow(files).Run(
+                (progress, cancellation) => new WindowsFileConverter().Compress(files, choice, progress, cancellation));
+            if (message is null) DebugLog.Write("result: cancelled");
+            else Record(message);
         }
         finally
         {

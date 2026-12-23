@@ -48,9 +48,17 @@ internal sealed class UpdateInstaller(Func<bool> isConverting, Action quit) : IU
     public static async Task CleanUp(TimeSpan delay)
     {
         await Task.Delay(delay);
+        Delete(Folder);
+    }
+
+    /// <summary>Vidéos à moitié encodées, laissées par un arrêt brutal. À appeler au lancement, avant toute compression.</summary>
+    public static void DiscardUnfinishedVideos() => Delete(Path.Combine(Path.GetDirectoryName(ErrorLog.FilePath)!, "videos"));
+
+    private static void Delete(string folder)
+    {
         try
         {
-            if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

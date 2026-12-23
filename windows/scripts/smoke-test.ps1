@@ -191,6 +191,41 @@ try {
         Check ($null -eq $still) "the resize screen closes once the file is created"
     }
 
+    # A video, with Ctrl: Compress is alone on the wheel, a small window shows the progress, and the
+    # result arrives next to the original.
+    if (-not $drag.HasExited) { $drag.Kill() }
+    $clip = Join-Path $work "clip.mov"
+    Copy-Item (Join-Path $PSScriptRoot "..\..\tests\media\portrait.mov") $clip
+    $drag = Start-Process -FilePath $source -ArgumentList "`"$clip`"" -PassThru
+    Start-Sleep -Seconds 4
+    Move-Pointer 200 180
+    Start-Sleep -Milliseconds 300
+    [Smoke.Input]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    for ($step = 1; $step -le 20; $step++) { Move-Pointer (200 + $step * 22) (180 + $step * 11) }
+    Start-Sleep -Milliseconds 500
+    [Smoke.Input]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    [Smoke.Input]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+    Move-Pointer 642 401
+    Move-Pointer 640 400
+    Start-Sleep -Milliseconds 1200
+    Check (Logged "slices: compress\r?\n") "a video only has Compress on its wheel"
+    for ($step = 1; $step -le 11; $step++) { Move-Pointer 640 (400 - $step * 10) }
+    Start-Sleep -Milliseconds 600
+    [Smoke.Input]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    $progress = Find-Window "Compress $([char]0x201C)clip.mov$([char]0x201D)"
+    Check ($null -ne $progress) "a window shows the progress"
+    $deadline = (Get-Date).AddSeconds(60)
+    $arrow = [string][char]0x2192
+    while (-not (Logged $arrow) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check (Logged "action: compress \[medium\]") "dropping it starts the default level"
+    Check (Logged $arrow) "the video is compressed, and what it saved is announced"
+    $compressed = Join-Path $work "clip (compressed).mp4"
+    Check ((Test-Path $compressed) -and ((Get-Item $compressed).Length -lt (Get-Item $clip).Length)) "clip (compressed).mp4 is next to the original, and smaller"
+    if (Test-Path $compressed) { Write-Host "       $((Get-Item $clip).Length) -> $((Get-Item $compressed).Length) bytes" }
+
     # Launching the app again while it runs opens its settings window.
     Start-Process -FilePath $exe -Wait
     $window = Find-Window "Bergamote Settings"

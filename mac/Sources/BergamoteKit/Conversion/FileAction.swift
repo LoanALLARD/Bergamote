@@ -3,7 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 public enum FileCategory: Sendable, Hashable {
-    case image, pdf, text, other
+    case image, pdf, text, video, other
 
     public init(_ type: UTType) {
         if type.conforms(to: .pdf) {
@@ -12,6 +12,8 @@ public enum FileCategory: Sendable, Hashable {
             self = .image
         } else if FileTypes.isTextDocument(type) {
             self = .text  // texte brut, RTF, Word, OpenDocument
+        } else if VideoCompressor.canRead(type) {
+            self = .video
         } else {
             self = .other
         }
@@ -130,6 +132,7 @@ public enum FileActionCatalog {
             case .image: category = "image"
             case .pdf: category = "pdf"
             case .text: category = "text"
+            case .video: category = "video"
             case .other: category = "other"
             }
             format = (FileActionCatalog.imageFormats + FileActionCatalog.textFormats)

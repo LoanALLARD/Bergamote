@@ -203,6 +203,9 @@ pub fn build(app: &Rc<App>) -> gtk::Window {
     if app.tesseract.is_none() {
         column.append(&note(tr("settings.no_ocr"), "dim-label"));
     }
+    if app.ffmpeg.is_none() {
+        column.append(&note(tr("settings.no_video"), "dim-label"));
+    }
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_halign(gtk::Align::End);

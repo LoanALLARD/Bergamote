@@ -16,6 +16,7 @@ pub enum Category {
     Image,
     Pdf,
     Text,
+    Video,
     Other,
 }
 
@@ -115,6 +116,9 @@ pub struct Platform {
     /// Formats d'image que l'application sait lire.
     #[serde(default)]
     pub readable: Option<Vec<String>>,
+    /// Formats de vidéo que l'application sait lire ; absent : tous.
+    #[serde(default)]
+    pub videos: Option<Vec<String>>,
     #[serde(default)]
     pub capabilities: Option<Vec<String>>,
 }
@@ -124,12 +128,14 @@ impl Platform {
         self.writable.iter().any(|w| w == format)
     }
 
-    /// Une image dans un format que l'application ne sait pas ouvrir n'a pas de camembert.
+    /// Une image ou une vidéo que l'application ne sait pas ouvrir n'a pas de camembert.
     fn can_read(&self, input: &Input) -> bool {
-        match (&self.readable, input.category) {
-            (Some(readable), Category::Image) => readable.contains(&input.format),
-            _ => true,
-        }
+        let readable = match input.category {
+            Category::Image => &self.readable,
+            Category::Video => &self.videos,
+            _ => return true,
+        };
+        readable.as_ref().is_none_or(|readable| readable.contains(&input.format))
     }
 
     fn supports(&self, action: &Action, inputs: &[Input]) -> bool {
@@ -146,7 +152,8 @@ impl Platform {
             }
             Operation::MakeSearchable => has("make_searchable"),
             Operation::Compress => {
-                has("compress") && (!inputs.iter().any(|i| i.category == Category::Pdf) || has("compress_pdf"))
+                let any = |category| inputs.iter().any(|i| i.category == category);
+                has("compress") && (!any(Category::Pdf) || has("compress_pdf")) && (!any(Category::Video) || has("compress_video"))
             }
             Operation::StripMetadata => has("strip_metadata"),
             Operation::MergePdf => has("merge_pdf"),
@@ -240,6 +247,8 @@ fn conversions(inputs: &[Input], categories: &BTreeSet<Category>, platform: &Pla
             actions
         }
         [Category::Image, Category::Pdf] => vec![merge(), extract("TXT", "text")],
+        // Pas encore de conversion pour les vidéos.
+        _ if categories.contains(&Category::Video) => Vec::new(),
         _ => vec![extract("TXT", "text")],
     }
 }
@@ -247,6 +256,14 @@ fn conversions(inputs: &[Input], categories: &BTreeSet<Category>, platform: &Pla
 fn tools(inputs: &[Input], categories: &BTreeSet<Category>, language: Language) -> Vec<Action> {
     let title = |key| i18n::tr(language, key);
     let only_images = categories.iter().all(|c| *c == Category::Image);
+    if categories.contains(&Category::Video) {
+        // Les niveaux valent pour les images comme pour les vidéos (voir `video::Level`), pas pour un PDF.
+        return if categories.iter().all(|c| matches!(c, Category::Image | Category::Video)) {
+            vec![Action::new(title("action.compress"), "compress", Operation::Compress, None).with_options(compression_levels(language), 1)]
+        } else {
+            Vec::new()
+        };
+    }
     let mut actions = Vec::new();
     if categories.iter().all(|c| matches!(c, Category::Image | Category::Pdf)) {
         let compress = Action::new(title("action.compress"), "compress", Operation::Compress, None);
@@ -301,6 +318,15 @@ pub fn input_for_extension(extension: &str) -> Input {
         "docx" => (Category::Text, "docx"),
         "odt" => (Category::Text, "odt"),
         "doc" => (Category::Text, "doc"),
+        "mp4" | "m4v" => (Category::Video, "mp4"),
+        "mov" | "qt" => (Category::Video, "mov"),
+        "avi" => (Category::Video, "avi"),
+        "mkv" => (Category::Video, "mkv"),
+        "webm" => (Category::Video, "webm"),
+        "wmv" | "asf" => (Category::Video, "wmv"),
+        "mpg" | "mpeg" => (Category::Video, "mpeg"),
+        "3gp" | "3g2" => (Category::Video, "3gp"),
+        "mts" | "m2ts" => (Category::Video, "mts"),
         _ => (Category::Other, extension.as_str()),
     };
     Input { category, format: format.to_owned() }
@@ -377,6 +403,7 @@ mod tests {
         let windows = Platform {
             writable: vec!["png".into(), "jpeg".into(), "tiff".into(), "gif".into(), "bmp".into()],
             readable: None,
+            videos: None,
             capabilities: Some(
                 ["convert_images", "render_pages", "extract_text", "ocr", "compress", "resize", "strip_metadata", "merge_pdf"]
                     .map(String::from)
@@ -398,6 +425,7 @@ mod tests {
         let linux = Platform {
             writable: vec!["png".into(), "jpeg".into(), "webp".into()],
             readable: Some(vec!["png".into(), "jpeg".into(), "webp".into()]),
+            videos: None,
             capabilities: Some(["convert_images", "extract_text", "compress", "strip_metadata", "merge_pdf"].map(String::from).to_vec()),
         };
         // Sans OCR : pas de « Texte » pour une image, mais toujours pour un PDF.
@@ -443,6 +471,33 @@ mod tests {
         let limited = Platform { capabilities: Some(vec!["compress".into()]), ..Platform::default() };
         assert_eq!(titles(&actions(WheelKind::Tools, &[image("png")], &limited, English)), ["Compress"]);
         assert_eq!(actions(WheelKind::Tools, &[image("png")], &limited, English)[0].options[2].title, "Strong");
+    }
+
+    #[test]
+    fn videos_are_compressed_and_nothing_else() {
+        let video = input_for_extension("MOV");
+        assert_eq!(video, Input { category: Category::Video, format: "mov".into() });
+        let platform = mac(&["png", "jpeg"]);
+        let tools = |inputs: &[Input], platform: &Platform| actions(WheelKind::Tools, inputs, platform, French);
+        let alone = tools(std::slice::from_ref(&video), &platform);
+        assert_eq!(titles(&alone), ["Compresser"]);
+        assert_eq!((alone[0].options.len(), alone[0].choice(None).unwrap().id.as_str()), (3, "medium"));
+        for option in &alone[0].options {
+            assert!(crate::video::Level::from_id(&option.id).is_some());
+        }
+        // Avec des images, mêmes niveaux ; avec un PDF ou un document, rien de commun.
+        assert_eq!(titles(&tools(&[video.clone(), image("jpeg")], &platform)), ["Compresser"]);
+        assert!(tools(&[video.clone(), input_for_extension("pdf")], &platform).is_empty());
+        assert!(tools(&[video.clone(), input_for_extension("txt")], &platform).is_empty());
+        // Pas encore de conversion.
+        assert!(actions(WheelKind::Conversion, std::slice::from_ref(&video), &platform, French).is_empty());
+        assert!(actions(WheelKind::Conversion, &[video.clone(), image("png")], &platform, French).is_empty());
+        // Il faut savoir compresser les vidéos, et lire celle-ci.
+        let able = |capability: &str, videos: Option<Vec<String>>| Platform { capabilities: Some(vec!["compress".into(), capability.into()]), videos, ..Platform::default() };
+        assert!(tools(std::slice::from_ref(&video), &able("resize", None)).is_empty());
+        assert_eq!(tools(std::slice::from_ref(&video), &able("compress_video", None)).len(), 1);
+        assert_eq!(tools(std::slice::from_ref(&video), &able("compress_video", Some(vec!["mov".into()]))).len(), 1);
+        assert!(tools(std::slice::from_ref(&video), &able("compress_video", Some(vec!["mp4".into()]))).is_empty());
     }
 
     #[test]

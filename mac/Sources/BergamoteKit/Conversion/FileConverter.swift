@@ -8,12 +8,14 @@ import UniformTypeIdentifiers
 
 public enum ConversionError: Error, LocalizedError {
     case unreadable(URL)
+    case unreadableVideo(URL)
     case unsupportedOutput(String)
     case writeFailed(URL)
 
     public var errorDescription: String? {
         switch self {
         case .unreadable(let url): L("error.unreadable", ["name": url.lastPathComponent])
+        case .unreadableVideo(let url): L("error.video_unreadable", ["system": "macOS", "name": url.lastPathComponent])
         case .unsupportedOutput(let type): L("error.unsupported_output", ["system": "macOS", "format": type])
         case .writeFailed(let url): L("error.write_failed", ["name": url.lastPathComponent])
         }
@@ -118,6 +120,7 @@ public struct FileConverter: Sendable {
         return (image, size.width, size.height)
     }
 
+    /// Une image ou un PDF ; les vidéos, bien plus longues, passent par `compress(_:choice:progress:)`.
     func compress(_ url: URL, choice: ActionChoice? = nil) throws -> URL? {
         let type = FileTypes.contentType(of: url) ?? .data
         let suffix = choice?.suffix ?? L("suffix.compressed")

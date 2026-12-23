@@ -2,16 +2,19 @@
 //! résultat est un nouveau fichier, posé à côté de l'original (ou dans `output_dir`), sans jamais
 //! écraser un fichier existant. Mêmes réglages que les apps Mac et Windows.
 //!
-//! Seule la reconnaissance de texte s'appuie sur un programme externe, Tesseract, quand il est
-//! installé : sans lui, le camembert ne propose pas les parts qui en dépendent.
+//! Seules la reconnaissance de texte et la compression des vidéos s'appuient sur des programmes
+//! externes, Tesseract et FFmpeg, quand ils sont installés : sans eux, le camembert ne propose pas
+//! les parts qui en dépendent.
 
 mod images;
 mod ocr;
 mod pdf;
 mod text;
+mod video;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bergamote_core::catalog::{self, Action, Category, Choice, Operation, Platform};
 use bergamote_core::i18n::{self, Language};
@@ -19,6 +22,8 @@ use bergamote_core::sizing::{self, Edit};
 use bergamote_core::naming;
 
 pub use ocr::Tesseract;
+pub use video::Ffmpeg;
+use video::VideoError;
 
 /// Formats d'image que l'app sait lire et écrire (crate `image`).
 pub const IMAGE_FORMATS: [&str; 6] = ["png", "jpeg", "webp", "tiff", "gif", "bmp"];
@@ -40,15 +45,20 @@ impl std::error::Error for ConvertError {}
 pub type Result<T> = std::result::Result<T, ConvertError>;
 
 /// Ce que l'app sait faire, déclaré au cœur : il ne propose que ces parts.
-pub fn abilities(has_ocr: bool) -> Platform {
+pub fn abilities(has_ocr: bool, has_video: bool) -> Platform {
     let formats: Vec<String> = IMAGE_FORMATS.iter().map(|f| f.to_string()).collect();
     let mut capabilities = vec!["convert_images", "render_pages", "extract_text", "compress", "resize", "strip_metadata", "merge_pdf"];
     if has_ocr {
         capabilities.extend(["ocr", "make_searchable"]);
     }
+    if has_video {
+        capabilities.push("compress_video");
+    }
     Platform {
         writable: formats.clone(),
         readable: Some(formats),
+        // FFmpeg les lit tous.
+        videos: None,
         capabilities: Some(capabilities.into_iter().map(String::from).collect()),
     }
 }
@@ -63,6 +73,27 @@ pub struct Converter {
     /// Langue des messages et des suffixes de fichier.
     pub language: Language,
     pub tesseract: Option<Tesseract>,
+    pub ffmpeg: Option<Ffmpeg>,
+}
+
+/// Ce qu'une compression a produit, et le poids des fichiers avant et après.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompressionReport {
+    pub outputs: Vec<PathBuf>,
+    pub before: u64,
+    pub after: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompressionError {
+    Cancelled,
+    Failed(ConvertError),
+}
+
+impl From<ConvertError> for CompressionError {
+    fn from(error: ConvertError) -> Self {
+        Self::Failed(error)
+    }
 }
 
 impl Default for Converter {
@@ -75,6 +106,7 @@ impl Default for Converter {
             render_dpi: 150.0,
             language: i18n::current(),
             tesseract: Tesseract::find(),
+            ffmpeg: None,
         }
     }
 }
@@ -174,6 +206,62 @@ impl Converter {
             return Ok(None);
         }
         Ok(Some(output))
+    }
+
+    /// Compresse des vidéos (et des images, au même niveau), l'une après l'autre. `progress` reçoit
+    /// le rang du fichier en cours et la part accomplie de l'ensemble, chacun comptant selon son
+    /// poids. Annulée, elle abandonne le fichier en cours ; ceux déjà créés restent.
+    pub fn compress_all(&self, paths: &[PathBuf], choice: Option<&Choice>, progress: &dyn Fn(usize, f64), cancelled: &AtomicBool) -> std::result::Result<CompressionReport, CompressionError> {
+        let sizes: Vec<f64> = paths.iter().map(|path| file_size(path).max(1) as f64).collect();
+        let total: f64 = sizes.iter().sum();
+        let mut report = CompressionReport::default();
+        let mut done = 0.0;
+        for (index, path) in paths.iter().enumerate() {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(CompressionError::Cancelled);
+            }
+            let (start, weight) = (done / total, sizes[index] / total);
+            progress(index, start);
+            let output = if category(path) == Category::Video {
+                self.compress_video(path, choice, &|fraction| progress(index, start + weight * fraction), cancelled)?
+            } else {
+                self.compress(path, choice)?
+            };
+            if let Some(output) = output {
+                report.before += file_size(path);
+                report.after += file_size(&output);
+                report.outputs.push(output);
+            }
+            done += sizes[index];
+        }
+        Ok(report)
+    }
+
+    /// La vidéo est encodée sous un nom caché, puis renommée une fois complète : on ne voit jamais
+    /// un fichier à moitié écrit. `None` si la compression ne gagne rien.
+    fn compress_video(&self, path: &Path, choice: Option<&Choice>, progress: &dyn Fn(f64), cancelled: &AtomicBool) -> std::result::Result<Option<PathBuf>, CompressionError> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let unreadable = || self.error("error.video_unreadable", &[("system", SYSTEM), ("name", &file_name(path))]);
+        let ffmpeg = self.ffmpeg.as_ref().ok_or_else(|| self.unavailable(i18n::tr(self.language, "action.compress")))?;
+        let info = ffmpeg.probe(path).ok_or_else(unreadable)?;
+        let Some(plan) = video::plan(&info, choice.map_or("medium", |c| &c.id)) else { return Ok(None) };
+
+        let output = self.output(path, choice.map_or(self.suffix("suffix.compressed"), |c| &c.suffix), "mp4");
+        let hidden = format!(".bergamote-{}-{}.mp4", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
+        let temporary = output.with_file_name(hidden);
+        let result = ffmpeg.compress(path, &temporary, &info, &plan, progress, cancelled);
+        let kept = result.is_ok() && file_size(&temporary) < file_size(path);
+        let moved = kept && std::fs::rename(&temporary, &output).is_ok();
+        if !moved {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        match result {
+            Ok(()) if moved => Ok(Some(output)),
+            Ok(()) if !kept => Ok(None),
+            Err(VideoError::Cancelled) => Err(CompressionError::Cancelled),
+            Err(VideoError::Unreadable) => Err(unreadable().into()),
+            Ok(()) | Err(VideoError::Write) => Err(self.error("error.write_failed", &[("name", &file_name(&output))]).into()),
+        }
     }
 
     /// Retire EXIF, GPS, IPTC et XMP en réécrivant l'image ; l'orientation est appliquée aux

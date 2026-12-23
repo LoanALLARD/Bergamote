@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Bergamote.Core;
 
-public enum FileCategory { Image, Pdf, Text, Other }
+public enum FileCategory { Image, Pdf, Text, Video, Other }
 
 public enum FileOperation
 {
@@ -52,9 +52,10 @@ public sealed record FileChoice(string Id, string Title, string Suffix, int? Max
 
 /// <summary>
 /// Ce que l'app sait faire : formats d'image qu'elle peut écrire et opérations disponibles
-/// (null : toutes). Une part que l'app ne saurait pas exécuter n'apparaît pas.
+/// (null : toutes) ; <c>Videos</c> : formats de vidéo qu'elle sait lire (null : tous). Une part que
+/// l'app ne saurait pas exécuter n'apparaît pas.
 /// </summary>
-public sealed record PlatformAbilities(IReadOnlyList<string> Writable, IReadOnlyList<string>? Capabilities);
+public sealed record PlatformAbilities(IReadOnlyList<string> Writable, IReadOnlyList<string>? Capabilities, IReadOnlyList<string>? Videos = null);
 
 /// <summary>Les parts proposées selon le camembert et les fichiers glissés (core/src/catalog.rs).</summary>
 public static class FileActionCatalog
@@ -69,14 +70,14 @@ public static class FileActionCatalog
 
     private sealed record Request(
         byte Kind, IReadOnlyList<FileInput> Inputs, bool Common,
-        IReadOnlyList<string> Writable, IReadOnlyList<string>? Capabilities);
+        IReadOnlyList<string> Writable, IReadOnlyList<string>? Capabilities, IReadOnlyList<string>? Videos);
 
     public static IReadOnlyList<FileAction> Actions(WheelKind kind, IEnumerable<FileInput> inputs, PlatformAbilities platform) =>
-        Catalog(new Request((byte)kind, inputs.ToList(), false, platform.Writable, platform.Capabilities));
+        Catalog(new Request((byte)kind, inputs.ToList(), false, platform.Writable, platform.Capabilities, platform.Videos));
 
     /// <summary>Actions proposées quand les fichiers glissés ne sont pas encore connus.</summary>
     public static IReadOnlyList<FileAction> CommonActions(WheelKind kind, PlatformAbilities platform) =>
-        Catalog(new Request((byte)kind, [], true, platform.Writable, platform.Capabilities));
+        Catalog(new Request((byte)kind, [], true, platform.Writable, platform.Capabilities, platform.Videos));
 
     /// <summary>Catégorie et format d'après l'extension (« .JPG » donne image/jpeg).</summary>
     public static FileInput InputForExtension(string extension)

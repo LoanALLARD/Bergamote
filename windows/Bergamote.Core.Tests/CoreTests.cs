@@ -337,6 +337,63 @@ public class UpdateTests
     }
 }
 
+/// <summary>Compression de vidéos : le calcul du cœur et l'enchaînement des fichiers. L'encodage est testé sous Windows.</summary>
+public class CompressionTests
+{
+    [Fact]
+    public void TheCoreChoosesSizeAndBitrates()
+    {
+        Assert.Equal(new VideoPlan(480, 854, 983_808, 96_000), VideoPlan.For(1080, 1920, 30, 10, 20_000_000, true, "strong"));
+        Assert.Equal(0, VideoPlan.For(1920, 1080, 30, 10, 20_000_000, false, "medium")!.Value.AudioBitrate);
+        Assert.Null(VideoPlan.For(1080, 1920, 30, 10, 20_000, true, "strong"));   // rien à gagner
+        Assert.StartsWith("50", new CompressionProgress(0, 0.5).Text(TimeSpan.FromSeconds(42)));
+        Assert.Contains("encore 45 s", new CompressionProgress(0, 0.5).Text(TimeSpan.FromSeconds(42)));
+    }
+
+    [Fact]
+    public async Task FilesFollowEachOther()
+    {
+        var folder = Directory.CreateTempSubdirectory("bergamote-queue-").FullName;
+        try
+        {
+            string Make(string name, int size)
+            {
+                var path = Path.Combine(folder, name);
+                File.WriteAllBytes(path, new byte[size]);
+                return path;
+            }
+            var (large, small, useless) = (Make("a.mp4", 3000), Make("b.mp4", 1000), Make("c.mp4", 1000));
+            var seen = new List<CompressionProgress>();
+            var report = await CompressionQueue.Run([large, small, useless], (path, progress, _) =>
+            {
+                progress(0.5);
+                return Task.FromResult<string?>(path == useless ? null : Make(Path.GetFileName(path) + ".out", 100));
+            }, seen.Add, CancellationToken.None);
+            Assert.Equal(2, report.Outputs.Count);
+            Assert.Equal((4000L, 200L), (report.Before, report.After));
+            Assert.Equal("4 Ko → 200 octets", report.Saving);
+            // Chaque fichier compte selon son poids.
+            Assert.Equal([0, 0.3, 0.6, 0.7, 0.8, 0.9], seen.Select(progress => Math.Round(progress.Fraction, 6)));
+            Assert.Equal([0, 0, 1, 1, 2, 2], seen.Select(progress => progress.Index));
+
+            using var cancellation = new CancellationTokenSource();
+            var started = 0;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CompressionQueue.Run([large, small], (path, _, _) =>
+            {
+                started++;
+                cancellation.Cancel();
+                return Task.FromResult<string?>(null);
+            }, _ => { }, cancellation.Token));
+            Assert.Equal(1, started);
+            Assert.Null(new CompressionReport([], 0, 0).Saving);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+}
+
 public class CatalogTests
 {
     private static readonly PlatformAbilities Windows = new(
@@ -363,6 +420,17 @@ public class CatalogTests
         Assert.Equal(["Compresser", "Redimensionner", "Anonymiser", "Fusionner", "Texte"], images.Select(a => a.Title));
         var pdf = FileActionCatalog.Actions(WheelKind.Tools, [new FileInput(FileCategory.Pdf, "pdf")], Windows);
         Assert.Equal(["Anonymiser", "Texte"], pdf.Select(a => a.Title));
+    }
+
+    [Fact]
+    public void VideosAreCompressed()
+    {
+        var able = Windows with { Capabilities = [.. Windows.Capabilities!, "compress_video"], Videos = ["mp4", "mov"] };
+        var action = Assert.Single(FileActionCatalog.Actions(WheelKind.Tools, [FileActionCatalog.InputForPath(@"C:\Films\vacances.MOV")], able));
+        Assert.Equal((FileOperation.Compress, "medium"), (action.Operation, action.Choice(null)!.Id));
+        Assert.Empty(FileActionCatalog.Actions(WheelKind.Tools, [FileActionCatalog.InputForPath("film.webm")], able));
+        Assert.Empty(FileActionCatalog.Actions(WheelKind.Tools, [FileActionCatalog.InputForPath("film.mp4")], Windows));
+        Assert.Empty(FileActionCatalog.Actions(WheelKind.Conversion, [FileActionCatalog.InputForPath("film.mp4")], able));
     }
 
     [Fact]

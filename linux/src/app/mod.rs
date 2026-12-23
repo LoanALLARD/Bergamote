@@ -4,6 +4,7 @@
 //! modification) par X11. Un glisser commence quand le curseur s'éloigne du point d'appui au-delà
 //! du seuil ; la décision est prise par le cœur partagé (`Detector`).
 
+mod compression_window;
 mod icons;
 mod resize_window;
 mod settings_window;
@@ -14,22 +15,24 @@ mod wheel;
 mod x11;
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
-use bergamote_core::catalog::{self, Action, Choice, Operation};
+use bergamote_core::catalog::{self, Action, Category, Choice, Operation};
 use bergamote_core::detector::{Decision, Detector, Sample, WheelKind};
 use bergamote_core::i18n::{self, Language};
 use bergamote_core::sizing::{Edit, Plan};
 use bergamote_core::summary;
-use bergamote_linux::convert::{self, Converter, Tesseract};
+use bergamote_linux::convert::{self, CompressionError, CompressionReport, Converter, Ffmpeg, Tesseract};
 use bergamote_linux::settings::{self, Settings};
 use bergamote_linux::updates::{self, Updates};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use compression_window::CompressionWindow;
 use resize_window::{Preview, ResizeWindow};
 use settings_window::UpdateRow;
 use sound::Sound;
@@ -49,6 +52,9 @@ enum Outcome {
     Preview(Box<(Action, Vec<PathBuf>)>, Result<Preview, String>),
     /// Conversion lancée depuis l'écran « Redimensionner ».
     Editor(Result<usize, String>),
+    /// Avancement d'une compression de vidéos : son numéro, le rang du fichier, la part accomplie.
+    Progress(u32, usize, f64),
+    Compressed(u32, Result<CompressionReport, CompressionError>),
     /// La réponse de GitHub sur la dernière version, ou `None` s'il ne répond pas.
     Update(Option<String>),
 }
@@ -60,6 +66,9 @@ pub struct App {
     /// Session Wayland : le geste ne peut pas y être suivi partout.
     wayland: bool,
     tesseract: Option<Tesseract>,
+    ffmpeg: Option<Ffmpeg>,
+    /// Compressions de vidéos en cours, chacune dans sa fenêtre.
+    compressions: RefCell<BTreeMap<u32, Rc<CompressionWindow>>>,
     x11: Rc<X11>,
     wheel: Rc<Wheel>,
     sound: Sound,
@@ -143,6 +152,8 @@ impl App {
             settings_path,
             wayland,
             tesseract: Tesseract::find(),
+            ffmpeg: Ffmpeg::find(),
+            compressions: RefCell::default(),
             wheel: Wheel::new(x11.clone()),
             x11,
             sound: Sound::new(),
@@ -216,7 +227,7 @@ impl App {
     }
 
     fn abilities(&self) -> catalog::Platform {
-        convert::abilities(self.tesseract.is_some())
+        convert::abilities(self.tesseract.is_some(), self.ffmpeg.is_some())
     }
 
     // MARK: Réglages
@@ -346,6 +357,12 @@ impl App {
                     let (action, files) = *dropped;
                     self.open_editor(action, files, preview);
                 }
+                Outcome::Progress(id, index, fraction) => {
+                    if let Some(window) = self.compressions.borrow().get(&id) {
+                        window.update(index, fraction);
+                    }
+                }
+                Outcome::Compressed(id, result) => self.compressed(id, result),
                 Outcome::Update(answer) => {
                     let mut settings = self.settings.borrow_mut();
                     if self.updates.borrow_mut().finish(answer.as_deref(), now(), &mut settings) {
@@ -455,6 +472,11 @@ impl App {
             self.finish(State::Failed, i18n::format(language, "error.not_applicable", &[("title", &action.title)]));
             return;
         }
+        // Une vidéo prend du temps : une petite fenêtre d'avancement prend le relais.
+        if action.operation == Operation::Compress && inputs.iter().any(|input| input.category == Category::Video) {
+            self.compress_videos(&action, choice.or_else(|| action.choice(None).cloned()), files);
+            return;
+        }
         self.wheel.show_status(State::Working, &action.title);
         // « Redimensionner » n'a pas de réglage tout fait : le camembert laisse la place à un
         // écran où l'on recadre et choisit la taille. L'aperçu se prépare hors du fil de l'interface.
@@ -472,7 +494,7 @@ impl App {
     }
 
     fn converter(&self) -> Converter {
-        Converter { language: self.language(), tesseract: self.tesseract.clone(), ..Converter::default() }
+        Converter { language: self.language(), tesseract: self.tesseract.clone(), ffmpeg: self.ffmpeg.clone(), ..Converter::default() }
     }
 
     /// Exécute l'action hors du fil de l'interface ; rien ne s'ouvre : le résultat apparaît
@@ -492,6 +514,49 @@ impl App {
             };
             let _ = sender.send(outcome(result));
         });
+    }
+
+    fn compress_videos(self: &Rc<Self>, action: &Action, choice: Option<Choice>, files: Vec<PathBuf>) {
+        let level = choice.as_ref().map(|choice| format!(" [{}]", choice.id)).unwrap_or_default();
+        debug(&format!("action : {}{level} sur {} fichier(s)", action.id, files.len()));
+        self.hide_wheel();
+        let window = CompressionWindow::open(&self.application, self.language(), &files);
+        let cancelled = window.cancellation();
+        let id = self.compressions.borrow().last_key_value().map_or(0, |(id, _)| id + 1);
+        self.compressions.borrow_mut().insert(id, window);
+        let converter = self.converter();
+        let sender = self.outcomes.0.clone();
+        std::thread::spawn(move || {
+            let progress = |index, fraction| {
+                let _ = sender.send(Outcome::Progress(id, index, fraction));
+            };
+            let result = converter.compress_all(&files, choice.as_ref(), &progress, &cancelled);
+            let _ = sender.send(Outcome::Compressed(id, result));
+        });
+    }
+
+    /// Une compression de vidéos est terminée : sa fenêtre dit ce qu'elle a donné, puis se referme.
+    fn compressed(&self, id: u32, result: Result<CompressionReport, CompressionError>) {
+        let Some(window) = self.compressions.borrow_mut().remove(&id) else { return };
+        let language = self.language();
+        match result {
+            Ok(report) => {
+                let mut message = summary::created(report.outputs.len(), language);
+                if !report.outputs.is_empty() {
+                    message = format!("{message} · {}", summary::saving(report.before, report.after, language));
+                }
+                self.record(&message);
+                window.finish(&message, "success", Some(Duration::from_secs(5)));
+            }
+            Err(CompressionError::Cancelled) => {
+                debug("résultat : annulé");
+                window.finish(i18n::tr(language, "progress.cancelled"), "dim-label", Some(Duration::from_millis(1500)));
+            }
+            Err(CompressionError::Failed(error)) => {
+                self.record(&error.0);
+                window.finish(&error.0, "error", None);
+            }
+        }
     }
 
     /// Ouvre l'écran « Redimensionner » sur ces images, avec l'aperçu de la première.

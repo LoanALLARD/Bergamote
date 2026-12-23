@@ -17,6 +17,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- La vidéo de test, commune aux trois systèmes. -->
+    <None Include="..\..\tests\media\*" CopyToOutputDirectory="PreserveNewest" LinkBase="media" />
     <Using Include="Xunit" />
     <Using Include="System.IO" />
     <ProjectReference Include="..\Bergamote.Windows\Bergamote.Windows.csproj" />

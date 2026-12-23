@@ -33,6 +33,7 @@ final class RadialMenuController {
     let model = RadialMenuModel()
     private let folderAccess: FolderAccessStore
     private let resizeEditor = ResizeEditorController()
+    private let compressions = CompressionController()
     private var detector = WheelTriggerDetector()
     private var panel: NSPanel?
     private var monitors: [Any] = []
@@ -207,6 +208,7 @@ final class RadialMenuController {
         // Le résultat va à côté de l'original : il faut le droit d'écrire dans son dossier.
         let folders = Set(urls.map { $0.deletingLastPathComponent() })
         let opensEditor = action.operation == .resize
+        let compressesVideo = action.operation == .compress && types.contains { FileCategory($0) == .video }
         if !folderAccess.covers(folders) {
             // Première fois : le camembert s'efface le temps de la demande d'autorisation.
             let center = panel.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSEvent.mouseLocation
@@ -217,7 +219,7 @@ final class RadialMenuController {
                 hidePanel()
                 return
             }
-            if !opensEditor { showPanel(at: center) }
+            if !opensEditor && !compressesVideo { showPanel(at: center) }
         }
 
         // « Redimensionner » n'a pas de réglage tout fait : le camembert laisse la place à un
@@ -234,6 +236,13 @@ final class RadialMenuController {
                 return
             }
             Self.debug("editor: \(action.title) for \(urls.count) file(s)")
+            hidePanel()
+            return
+        }
+
+        // Une vidéo prend du temps : le camembert laisse la place à une petite fenêtre d'avancement.
+        if compressesVideo {
+            compress(action, choice: choice, on: urls)
             hidePanel()
             return
         }
@@ -264,6 +273,22 @@ final class RadialMenuController {
         case .failure(let error):
             Logger.wheel.error("Camembert : échec de \(action.title, privacy: .public) : \(error.localizedDescription, privacy: .public)")
             return .failed(error.localizedDescription)
+        }
+    }
+
+    private func compress(_ action: FileAction, choice: ActionChoice?, on urls: [URL]) {
+        Self.debug("action: \(action.title)\(choice.map { " [\($0.id)]" } ?? "") on \(urls.count) file(s)")
+        let scopes = folderAccess.startAccessing()
+        compressions.start(files: urls) { progress in
+            try await FileConverter().compress(urls, choice: choice, progress: progress)
+        } finished: { [weak self] status in
+            scopes.forEach { $0.stopAccessingSecurityScopedResource() }
+            Logger.wheel.notice("Camembert : \(action.title, privacy: .public) \(choice?.id ?? "", privacy: .public) sur \(urls.count, privacy: .public) vidéo(s) → \(String(describing: status), privacy: .public)")
+            switch status {
+            case .done(let message, let saving): self?.record(.done([message, saving].compactMap(\.self).joined(separator: " · ")))
+            case .failed(let message): self?.record(.failed(message))
+            case .running, .cancelled: Self.debug("result: cancelled")
+            }
         }
     }
 

@@ -21,7 +21,7 @@ use serde::Deserialize;
 use crate::catalog::{self, Input, Platform};
 use crate::detector::{Decision, Detector, Sample, WheelKind};
 use crate::i18n::{self, Language};
-use crate::{geometry, naming, sizing, sound, summary, update};
+use crate::{geometry, naming, sizing, sound, summary, update, video};
 
 fn to_c(text: String) -> *mut c_char {
     CString::new(text).map_or(ptr::null_mut(), CString::into_raw)
@@ -371,6 +371,42 @@ pub unsafe extern "C" fn bgm_files_summary(extensions_json: *const c_char, total
     to_c(summary::files(&extensions, u64::try_from(total_bytes).ok(), i18n::current()))
 }
 
+// MARK: Vidéos
+
+/// Vidéo à produire pour le niveau `level` (`light`, `medium`, `strong`) : écrit dans `out` quatre
+/// entiers, largeur, hauteur, débit de l'image et débit du son (bits par seconde, 0 sans piste
+/// sonore). `width` et `height` : image à l'endroit ; `frame_rate`, `duration` (secondes) et `size`
+/// (octets) : 0 si inconnus. Faux, sans rien écrire, s'il n'y a rien à gagner.
+#[no_mangle]
+pub unsafe extern "C" fn bgm_video_plan(
+    width: u32,
+    height: u32,
+    frame_rate: f64,
+    duration: f64,
+    size: u64,
+    has_audio: bool,
+    level: *const c_char,
+    out: *mut u32,
+) -> bool {
+    let Some(level) = from_c(level).and_then(video::Level::from_id) else { return false };
+    let source = video::Source { width, height, frame_rate, duration, size, has_audio };
+    let Some(plan) = video::plan(&source, level).filter(|_| !out.is_null()) else { return false };
+    std::slice::from_raw_parts_mut(out, 4).copy_from_slice(&[plan.width, plan.height, plan.video_bitrate, plan.audio_bitrate]);
+    true
+}
+
+/// « 42 % · encore 2 min » : part accomplie (0 à 1) et secondes écoulées.
+#[no_mangle]
+pub extern "C" fn bgm_progress_text(fraction: f64, elapsed: f64) -> *mut c_char {
+    to_c(summary::progress(fraction, elapsed, i18n::current()))
+}
+
+/// « 184 Mo → 41 Mo ».
+#[no_mangle]
+pub extern "C" fn bgm_saving_text(before: u64, after: u64) -> *mut c_char {
+    to_c(summary::saving(before, after, i18n::current()))
+}
+
 // MARK: Mises à jour
 
 /// Adresse à interroger pour connaître la dernière version. Chaîne statique, à ne pas libérer.
@@ -514,6 +550,20 @@ mod tests {
             assert_eq!(plan, [0, 0, 4000, 3000, 4000, 3000]);
             assert!(!bgm_edit_plan(4000, 3000, ptr::null(), 0, 0, 0, 100, plan.as_mut_ptr()));
             assert_eq!(take(bgm_size_suffix(1920, 1080)), " (1920x1080)");
+        }
+    }
+
+    #[test]
+    fn videos_through_ffi() {
+        unsafe {
+            let mut plan = [0u32; 4];
+            assert!(bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000_000, true, c"strong".as_ptr(), plan.as_mut_ptr()));
+            assert_eq!(plan, [480, 854, 983_808, 96_000]);
+            assert!(!bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000, true, c"strong".as_ptr(), plan.as_mut_ptr()));
+            assert!(!bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000_000, true, c"autre".as_ptr(), plan.as_mut_ptr()));
+            assert!(!bgm_video_plan(1080, 1920, 30.0, 10.0, 20_000_000, true, c"strong".as_ptr(), ptr::null_mut()));
+            assert!(take(bgm_progress_text(0.5, 0.0)).starts_with("50"));
+            assert!(take(bgm_saving_text(2_000_000, 1_000_000)).contains('→'));
         }
     }
 

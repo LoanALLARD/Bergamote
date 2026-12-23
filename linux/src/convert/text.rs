@@ -22,7 +22,7 @@ pub fn of(converter: &Converter, path: &Path) -> Result<String> {
             tesseract.recognize(&converter.load_image(path)?, converter.language).map_err(ConvertError)
         }
         Category::Text => document_text(converter, path, &input.format),
-        Category::Other => Err(converter.unreadable(path)),
+        Category::Video | Category::Other => Err(converter.unreadable(path)),
     }
 }
 

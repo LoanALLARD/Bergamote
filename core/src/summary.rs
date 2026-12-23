@@ -47,6 +47,32 @@ pub fn byte_count(bytes: u64, language: Language) -> String {
     }
 }
 
+/// Avancement d'un travail long : « 42 % · encore 2 min ». Le temps restant n'apparaît qu'une fois
+/// assez sûr. `fraction` : part accomplie, de 0 à 1 ; `elapsed` : secondes écoulées.
+pub fn progress(fraction: f64, elapsed: f64, language: Language) -> String {
+    let fraction = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    let percent = i18n::format(language, "progress.percent", &[("percent", &((fraction * 100.0).floor() as u32).to_string())]);
+    if elapsed < 3.0 || !(0.02..1.0).contains(&fraction) {
+        return percent;
+    }
+    let remaining = elapsed * (1.0 - fraction) / fraction;
+    let (key, value) = if remaining < 60.0 {
+        // Par pas de cinq secondes, pour que le texte ne tremble pas.
+        ("progress.seconds", ((remaining / 5.0).ceil() * 5.0).max(5.0))
+    } else if remaining < 5400.0 {
+        ("progress.minutes", (remaining / 60.0).ceil())
+    } else {
+        ("progress.hours", (remaining / 3600.0).ceil())
+    };
+    let time = i18n::format(language, key, &[("value", &(value as u64).to_string())]);
+    format!("{percent} · {}", i18n::format(language, "progress.remaining", &[("time", &time)]))
+}
+
+/// « 184 Mo → 41 Mo » : ce qu'une compression a fait gagner.
+pub fn saving(before: u64, after: u64, language: Language) -> String {
+    format!("{} → {}", byte_count(before, language), byte_count(after, language))
+}
+
 fn decimal(value: f64, digits: usize, language: Language) -> String {
     let text = format!("{value:.digits$}");
     let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
@@ -58,6 +84,19 @@ fn decimal(value: f64, digits: usize, language: Language) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn progress_and_saving() {
+        use Language::{English, French};
+        assert_eq!(progress(0.0, 0.0, French), "0\u{202f}%");
+        assert_eq!(progress(0.42, 1.0, French), "42\u{202f}%", "trop tôt pour prédire");
+        assert_eq!(progress(0.5, 42.0, French), "50\u{202f}% · encore 45 s");
+        assert_eq!(progress(0.25, 40.0, English), "25% · 2 min left");
+        assert_eq!(progress(0.1, 3600.0, English), "10% · 9 h left");
+        assert_eq!(progress(1.0, 80.0, English), "100%");
+        assert_eq!(progress(f64::NAN, 80.0, English), "0%");
+        assert_eq!(saving(184_000_000, 41_300_000, French), "184 Mo → 41,3 Mo");
+    }
+
     use super::*;
     use Language::{English, French};
 

@@ -78,6 +78,38 @@ struct SnapshotTests {
         }
     }
 
+    /// La compression d'une vidéo : la roue à une seule part, puis la fenêtre d'avancement.
+    @Test func renderVideoCompression() async throws {
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let video = URL(fileURLWithPath: "/tmp/vacances-en-bretagne.mov")
+        let wheel = RadialMenuModel()
+        wheel.configure(kind: .tools, files: [video], actions: FileActionCatalog.actions(for: .tools, inputs: [.quickTimeMovie]))
+        wheel.highlighted = 0
+        wheel.highlightedOption = 2
+        let size = CGSize(width: RadialMenuView.size, height: RadialMenuView.size)
+        try await snapshot(RadialMenuView(model: wheel) { _, _, _ in }, size: size, name: "wheel-video", borderless: true)
+
+        let small = CGSize(width: CompressionView.width, height: 104)
+        let view = { (model: CompressionModel) in
+            CompressionView(model: model, cancel: {}, close: {}).background(Color(nsColor: .windowBackgroundColor))
+        }
+        let running = CompressionModel(files: [video])
+        #expect(running.detail == L("progress.preparing"))
+        running.update(CompressionProgress(index: 0, fraction: 0.42), elapsed: 60)
+        #expect(running.detail.contains("42") && running.detail.contains("2 min"))
+        try await snapshot(view(running), size: small, name: "compression-running", borderless: true)
+        let several = CompressionModel(files: [video, video, video])
+        several.update(CompressionProgress(index: 1, fraction: 0.5), elapsed: 10)
+        // Un rapport en retard ne fait pas reculer la barre.
+        several.update(CompressionProgress(index: 0, fraction: 0.3), elapsed: 11)
+        #expect(several.progress.index == 1 && several.step == "Fichier 2 sur 3")
+        try await snapshot(view(several), size: small, name: "compression-several", borderless: true)
+        running.status = .done(FileConverter.summary(ofCreated: 1), "184 Mo → 41,3 Mo")
+        try await snapshot(view(running), size: small, name: "compression-done", borderless: true)
+        several.status = .failed("macOS ne sait pas lire la vidéo « vacances-en-bretagne.mov »")
+        try await snapshot(view(several), size: small, name: "compression-failed", borderless: true)
+    }
+
     /// L'écran « Redimensionner » : à l'ouverture, puis avec un cadre carré et une taille saisie.
     @Test func renderResizeEditor() async throws {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

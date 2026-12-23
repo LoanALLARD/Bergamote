@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb xdotool x11-utils x11-xserver-utils openbox picom imagemagick dbus-x11 \
       pcmanfm adwaita-icon-theme fonts-dejavu-core \
       xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings thunar \
-      tesseract-ocr tesseract-ocr-fra poppler-utils dpkg-dev \
+      tesseract-ocr tesseract-ocr-fra poppler-utils ffmpeg dpkg-dev \
     && rm -rf /var/lib/apt/lists/*
 # Version de Rust fixée : les mêmes règles de clippy en local et sur la CI.
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy --default-toolchain 1.100.0

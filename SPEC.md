@@ -34,8 +34,9 @@ items) stays in the app, written with the platform's native tools.
 | `catalog` | Slices for a wheel, a set of files and what the platform can do; the choices of each slice. |
 | `sizing` | The resize screen: the crop frame (what the pointer grabs, how a handle moves it, fixed ratios), the area kept and the final size, to the pixel. |
 | `naming` | `name.ext`, then `name 2.ext`…: never overwrites. |
-| `summary` | Centre texts: files summary, result message, byte counts. |
+| `summary` | Texts: files summary, result message, byte counts, progress and time left, what was saved. |
 | `i18n` | Languages (French, English), language resolution, every shared text. |
+| `video` | Size and bitrates of a compressed video for each level, or nothing to gain. |
 | `sound` | The click, synthesised as a WAV. |
 | `update` | When to check for a new version, how to read GitHub's answer, whether to offer it and at which address. Never connects. |
 | `ffi` | C ABI (`core/include/bergamote_core.h`): strings in UTF-8, rich values in JSON. |
@@ -43,12 +44,13 @@ items) stays in the app, written with the platform's native tools.
 Platform abilities, declared by each app in the catalog request:
 
 - `writable`: image formats the app can write.
-- `readable` (optional): image formats the app can read. An image the app cannot read gets no wheel.
+- `readable`, `videos` (optional): image and video formats the app can read. A file it cannot read gets
+  no wheel. On the Mac, the app itself only calls a video what AVFoundation can open.
 - `capabilities` (optional, all when absent): `convert_images`, `render_pages`, `text_to_pdf`,
   `convert_text`, `extract_text`, `ocr`, `make_searchable`, `compress`, `compress_pdf`,
-  `strip_metadata`, `merge_pdf`, `resize`.
+  `compress_video`, `strip_metadata`, `merge_pdf`, `resize`.
   - Extracting text from images needs `ocr`.
-  - Compressing a PDF needs `compress_pdf`.
+  - Compressing a PDF needs `compress_pdf`, a video `compress_video`.
 
 Choices (the second ring):
 
@@ -60,7 +62,30 @@ Choices (the second ring):
   apps agree on what the cursor aims at.
 - The choices and their parameters come from the catalog, in the current language:
   - Compress, images only: Light (quality 80, longest side 3840 px), Medium (60, 2560 px, the
-    default and the former fixed setting), Strong (40, 1600 px). A PDF has no levels.
+    default and the former fixed setting), Strong (40, 1600 px). A PDF has no levels. Videos have
+    the same three levels, described below.
+
+Videos:
+
+- Compress is the only slice for videos, alone or together with images; the conversion wheel does not
+  open for them. With a PDF or a document among the files, there is no slice at all.
+- The result is H.264 and AAC in an MP4, at the level chosen: Light (longest side 1920 px, 0.100 bit
+  per pixel and frame, sound at 160 kbit/s), Medium (1280 px, 0.090, 128), Strong (854 px, 0.080, 96).
+  Above 30 frames per second the bitrate grows with the square root of the rate. Sides are even and
+  never larger than the original; mono sound gets half the sound bitrate.
+- No file when the result would weigh more than nine tenths of the original (computed beforehand),
+  or no less than it (compared afterwards).
+- Rotation is applied to the pixels, HDR (HLG, PQ) becomes BT.709 on the Mac and on Linux, the frame
+  rate is kept, and no metadata is copied. Only the first video track and the first enabled sound track are kept.
+- The video is encoded aside (temporary folder of the app; hidden file next to the original on
+  Linux), then takes its final name once complete: `clip (compressed).mp4`.
+- The wheel closes and a small window takes over, without taking the keyboard: title, bar, percentage,
+  time left (after 3 seconds and 2 %), Cancel. Several files follow each other in one window, each
+  counting for its size. Cancelling, or closing the window, drops the file in progress and keeps the
+  ones already made. The result and what was saved ("184 MB → 41 MB") stay for 5 seconds; an error
+  stays until it is closed.
+- Engines: AVFoundation (reader and writer) on the Mac; `Windows.Media.Editing` on Windows; `ffmpeg` and
+  `ffprobe` on Linux, when installed with an H.264 encoder.
 
 The resize screen:
 
@@ -102,6 +127,7 @@ Languages:
 | Gesture source | Drag pasteboard change count | Cursor beyond drag threshold | Cursor beyond drag threshold (X11) |
 | Files known | At open (pasteboard) | When the drag enters the wheel | When the drag enters the wheel |
 | Images | ImageIO | WIC | `image` crate |
+| Videos | AVFoundation | Windows.Media.Editing | FFmpeg, when installed |
 | PDF render / text | PDFKit | Windows.Data.Pdf / PdfPig | `hayro` / `pdf-extract` |
 | PDF write | PDFKit | PDFsharp | `lopdf` |
 | OCR | Vision | Windows.Media.Ocr | Tesseract, when installed |
@@ -186,6 +212,7 @@ Changing the language applies immediately, without restarting.
 | Same behaviour through each binding | Swift tests, .NET tests |
 | Mac conversions and rendering | Swift tests, snapshot tests |
 | Windows conversions | .NET tests on a Windows runner |
+| Videos | The same sample on the three systems, `tests/media/portrait.mov` (1.5 s, rotated like phone footage, red above blue, with sound and a location): size, orientation, colours, sound, no location left, nothing to gain the second time, cancellation, broken file |
 | Windows app | On a Windows runner: start-up, simulated drag, Shift, drop on a slice, converted file; a drop on Resize, a width typed in the resize screen through UI Automation, resized file; the resize screen built and driven in a .NET test; settings through UI Automation, start at login (Run entry written, then executed as a sign-in would), language switch; installation, one-click update to a version 9.9.9 built for the test, uninstallation (`installer-test.ps1`); a newer version announced by a local stand-in for GitHub, offered in the settings, still offered after a restart without a second request |
 | Linux conversions | `cargo test` in `linux/` (pure Rust, any OS) |
 | Linux app | Docker with Xvfb: gesture, both wheels, drops from a test source and from a real file manager, a drop on Resize then, in the resize screen, a handle of the frame dragged and a width typed, settings, start at login, language switch, a newer version announced by a local stand-in for GitHub whose download opens in a stand-in browser (`smoke-test.sh`, also run without a compositor by hand); and in a full XFCE session: opening the session starts the app from its autostart entry, drag from Thunar, tray icon registered with the panel (`desktop-test.sh`) |
@@ -195,4 +222,5 @@ Changing the language applies immediately, without restarting.
 
 Signed and notarised packages, updates installed by the app itself on the Mac and Linux, PDF compression and searchable PDFs on Windows, text-to-PDF outside
 the Mac, a native Wayland gesture, enlarging an image, a frame turned against the image (9:16 in a
-landscape photo), a preview of each image of a batch, video.
+landscape photo), a preview of each image of a batch, video conversions (GIF, other
+formats), trimming.

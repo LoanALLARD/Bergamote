@@ -63,7 +63,7 @@ Maintainer: Loan Allard <LoanALLARD@users.noreply.github.com>
 Section: utils
 Priority: optional
 Depends: $DEPENDS
-Recommends: tesseract-ocr, tesseract-ocr-fra, adwaita-icon-theme
+Recommends: tesseract-ocr, tesseract-ocr-fra, ffmpeg, adwaita-icon-theme
 Homepage: https://loanallard.github.io/Bergamote/
 Description: Radial file converter
  Drag files, tap a modifier key and drop them on a slice of the wheel that
