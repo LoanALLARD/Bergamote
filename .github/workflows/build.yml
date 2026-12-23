@@ -21,7 +21,9 @@ jobs:
 
   mac:
     name: Mac app
-    runs-on: macos-15
+    # Intel: the arm64 machines are often all taken, and GitHub gives up after 15 minutes. The app is
+    # built for both architectures either way.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Add the Rust targets
