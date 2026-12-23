@@ -77,7 +77,7 @@ Windows and Linux versions, built on the same core, are in preview.
 - 🪶 **Menu bar only.** No window, no Dock icon. A soft click marks each slice as you move across the wheel.
 - 🚀 **Starts with your computer** if you turn it on in Settings.
 - 🌍 **English and French.** Follows the system language, or the one you choose in Settings, without restarting.
-- 🔔 **Tells you about new versions.** Once a day at most; **Update** opens the right download for your system. Nothing installs by itself, and the check can be turned off in Settings.
+- 🔔 **Tells you about new versions.** Once a day at most. On Windows, **Update** installs the new version and restarts Bergamote; elsewhere it opens the right download. Nothing installs without your click, and the check can be turned off in Settings.
 - 🔒 **Private by design.** No account, no telemetry, and your files never leave your computer.
 
 ## The wheel
@@ -186,9 +186,15 @@ Launching it again reopens the settings.
 ### Updates
 
 Once a day, Bergamote asks GitHub for the number of its latest version. When there is a newer one,
-**Update to x.y.z** appears in the menu of its icon and in Settings: it opens the download that
-suits your installation in your browser, and you install it over the current version (on the Mac,
-quit Bergamote first). **Check now** and the switch for the daily check are in Settings.
+**Update to x.y.z** appears in the menu of its icon and in Settings:
+
+- **Windows**, when Bergamote was installed with its setup program: one click downloads the new
+  setup program, checks it against the fingerprint GitHub publishes, installs it and starts
+  Bergamote again. Conversions in progress finish first, and your settings are kept.
+- **Mac, Linux and the portable Windows app**: the download that suits your installation opens in
+  your browser, and you install it over the current version (on the Mac, quit Bergamote first).
+
+**Check now** and the switch for the daily check are in Settings.
 
 The check came with version 0.2.0: from 0.1.0, install the latest version by hand once.
 
@@ -273,12 +279,12 @@ The only connection is the update check: once a day at most, a request to
 `api.github.com` for the latest release of Bergamote. It carries no identifier and nothing about you
 or your files; like any website you visit, GitHub sees the address it comes from. Turn off
 **Check for updates once a day** in Settings and Bergamote makes no connection at all, unless you
-click **Check now**.
+click **Check now**. On Windows, clicking **Update** also downloads the new version from GitHub.
 
 On the Mac, this is enforced by macOS. The app has no network entitlement, so the process that reads
 your files cannot connect, whatever its code does. The check runs in a separate component, in its
 own sandbox, with the opposite rights: it can connect, but has no access to your files, and the app
-hands it nothing. The Windows and Linux apps are not sandboxed and make that same single request.
+hands it nothing. The Windows and Linux apps are not sandboxed and make that same request.
 
 The only files Bergamote writes are the results you ask for, next to their originals. Its settings, including
 folder permissions, live in `~/Library/Containers/com.example.bergamote/` and can be reviewed and
@@ -324,7 +330,7 @@ Windows and Linux, `BERGAMOTE_UPDATE_URL` replaces the address the update check 
 ## Roadmap
 
 - Notarized, signed releases on the Mac and a signed Windows installer
-- Updates installed in one click, on Windows first, then on the Mac once releases are notarized
+- Updates installed in one click on the Mac too, once releases are notarized
 - In the resize screen: a frame turned against the image (9:16 in a landscape photo), and a preview of each image of a batch
 - Video compression, and GIF to and from MP4
 - PDF compression on Windows and Linux, searchable PDFs on Windows

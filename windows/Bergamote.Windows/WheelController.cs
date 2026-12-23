@@ -19,11 +19,15 @@ internal sealed class WheelController : IDisposable
     private readonly WheelDetector detector = new();
     private readonly WheelWindow window = new();
     private ResizeWindow? editor;
+    private int conversions;
     private readonly DispatcherTimer timer;
     private long dragGeneration;
     private bool wasMouseDown;
     private bool dragCounted;
     private Win32.POINT pressPoint;
+
+    /// <summary>Des fichiers sont en train d'être créés.</summary>
+    public bool IsConverting => conversions > 0;
 
     /// <summary>Résultat de la dernière action, repris dans le menu de l'icône.</summary>
     public string? LastResult { get; private set; }
@@ -145,10 +149,11 @@ internal sealed class WheelController : IDisposable
     /// Exécute l'action hors du fil de l'interface et renvoie le message à afficher ; rien ne
     /// s'ouvre : le résultat apparaît simplement à côté de l'original.
     /// </summary>
-    private static async Task<(bool Created, string Message)> Convert(
+    private async Task<(bool Created, string Message)> Convert(
         FileAction action, IReadOnlyList<string> files, FileChoice? choice, ImageEdit? edit, string? detail)
     {
         DebugLog.Write($"action: {action.Id}{(detail is null ? "" : $" [{detail}]")}");
+        conversions++;
         try
         {
             var produced = await StaTask.Run(() => new WindowsFileConverter().Perform(action, files, choice, edit));
@@ -158,6 +163,10 @@ internal sealed class WheelController : IDisposable
         {
             ErrorLog.Write(error);
             return (false, error is ConversionException ? error.Message : AppLanguage.Text("error.failed", ("reason", error.Message)));
+        }
+        finally
+        {
+            conversions--;
         }
     }
 

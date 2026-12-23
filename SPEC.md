@@ -133,9 +133,17 @@ Linux specifics:
   archive), or the release page when that file is missing.
 - A version is offered when it is newer than the running one. It is remembered in the settings, so
   it is still offered after a restart or offline, until it is installed. The address is checked
-  again when it is read back.
-- "Update to x.y.z" appears in the icon's menu and in the settings, and opens the address in the
-  browser. The app downloads and installs nothing itself.
+  again when it is read back. With the address of a file come its size and its SHA-256, as GitHub
+  publishes them.
+- "Update to x.y.z" appears in the icon's menu and in the settings. It opens the address in the
+  browser, except on Windows when the app was installed by its setup program.
+- One click on Windows: the setup program is downloaded to `%LOCALAPPDATA%\Bergamote\updates` under a
+  temporary name, and only becomes executable if its SHA-256 matches; longer than announced,
+  altered, truncated or stalled for 60 seconds, it is deleted. The app waits for conversions in
+  progress, runs it with `/SILENT /RELAUNCH=1` and quits; the setup program replaces the app and
+  starts it with `--updated`, which announces the new version. Any failure leaves the app running and
+  the button opens the browser until the next check. The fingerprint proves the file is the one
+  published on GitHub; it is not a signature by the author.
 - "Check now" in the settings works whatever the daily setting. A failed check is shown only when
   it was asked for.
 - Mac: the app keeps no network entitlement. The service has its own sandbox with
@@ -178,13 +186,13 @@ Changing the language applies immediately, without restarting.
 | Same behaviour through each binding | Swift tests, .NET tests |
 | Mac conversions and rendering | Swift tests, snapshot tests |
 | Windows conversions | .NET tests on a Windows runner |
-| Windows app | On a Windows runner: start-up, simulated drag, Shift, drop on a slice, converted file; a drop on Resize, a width typed in the resize screen through UI Automation, resized file; the resize screen built and driven in a .NET test; settings through UI Automation, start at login (Run entry written, then executed as a sign-in would), language switch; a newer version announced by a local stand-in for GitHub, offered in the settings, still offered after a restart without a second request |
+| Windows app | On a Windows runner: start-up, simulated drag, Shift, drop on a slice, converted file; a drop on Resize, a width typed in the resize screen through UI Automation, resized file; the resize screen built and driven in a .NET test; settings through UI Automation, start at login (Run entry written, then executed as a sign-in would), language switch; installation, one-click update to a version 9.9.9 built for the test, uninstallation (`installer-test.ps1`); a newer version announced by a local stand-in for GitHub, offered in the settings, still offered after a restart without a second request |
 | Linux conversions | `cargo test` in `linux/` (pure Rust, any OS) |
 | Linux app | Docker with Xvfb: gesture, both wheels, drops from a test source and from a real file manager, a drop on Resize then, in the resize screen, a handle of the frame dragged and a width typed, settings, start at login, language switch, a newer version announced by a local stand-in for GitHub whose download opens in a stand-in browser (`smoke-test.sh`, also run without a compositor by hand); and in a full XFCE session: opening the session starts the app from its autostart entry, drag from Thunar, tray icon registered with the panel (`desktop-test.sh`) |
 | Mac app | Swift tests, snapshots of every screen in both languages, of the resize screen and of an offered update, the update logic with prepared answers (the XPC service itself is tried by hand, against GitHub), and on the macOS runner a simulated drag, Shift, drop on a slice and converted file (`mac/scripts/smoke-test.swift`; it needs the accessibility permission) |
 
 ## 6. Out of scope for now
 
-Signed and notarised packages, updates installed by the app itself, PDF compression and searchable PDFs on Windows, text-to-PDF outside
+Signed and notarised packages, updates installed by the app itself on the Mac and Linux, PDF compression and searchable PDFs on Windows, text-to-PDF outside
 the Mac, a native Wayland gesture, enlarging an image, a frame turned against the image (9:16 in a
 landscape photo), a preview of each image of a batch, video.

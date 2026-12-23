@@ -215,6 +215,117 @@ public class UpdateTests
         Assert.Equal(UpdateStatus.Failed, checker.Status);
     }
 
+    /// <summary>Un installeur de test, qui retient ce qu'on lui demande.</summary>
+    private sealed class Installer(Func<AppUpdate, IProgress<int>, Task<string>> download) : IUpdateInstaller
+    {
+        public string? Launched { get; private set; }
+        public bool CanInstall(AppUpdate update) => update.Sha256 is not null;
+        public Task<string> Download(AppUpdate update, IProgress<int> progress) => download(update, progress);
+        public Task Run(string installer)
+        {
+            Launched = installer;
+            return Task.CompletedTask;
+        }
+    }
+
+    private static readonly byte[] Setup = Enumerable.Range(0, 300_000).Select(i => (byte)(i * 7)).ToArray();
+
+    private static AppUpdate Published(byte[] content) => new(
+        "0.3.0", Page + "download/v0.3.0/Bergamote-0.3.0-windows-x64-setup.exe",
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content)).ToLowerInvariant(), content.Length);
+
+    [Fact]
+    public async Task OneClickDownloadsThenInstalls()
+    {
+        var folder = Directory.CreateTempSubdirectory("bergamote-update-").FullName;
+        try
+        {
+            var installer = new Installer((update, progress) => UpdateFile.Save(new MemoryStream(Setup), update, folder, progress));
+            var checker = new UpdateChecker(new Memory { OfferedUpdate = Published(Setup) }, "0.2.0", "windows-setup", () => Task.FromResult<string?>(null), installer);
+            Assert.True(checker.CanInstall);
+            var seen = new List<UpdateStatus>();
+            checker.Changed += () => seen.Add(checker.Status);
+            await checker.Install();
+            Assert.Equal([UpdateStatus.Downloading, UpdateStatus.Installing], seen.Distinct());
+            Assert.Equal(Path.Combine(folder, "Bergamote-0.3.0-setup.exe"), installer.Launched);
+            Assert.Equal(Setup, File.ReadAllBytes(installer.Launched!));
+            // En cours d'installation, plus rien d'autre ne démarre.
+            Assert.True(checker.IsBusy);
+            await checker.Check(DateTimeOffset.Now);
+            Assert.Equal(UpdateStatus.Installing, checker.Status);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ADownloadThatDoesNotMatchIsNeverRun()
+    {
+        var folder = Directory.CreateTempSubdirectory("bergamote-update-").FullName;
+        try
+        {
+            var altered = (byte[])Setup.Clone();
+            altered[^1] ^= 1;
+            var installer = new Installer((update, progress) => UpdateFile.Save(new MemoryStream(altered), update, folder, progress));
+            var checker = new UpdateChecker(new Memory { OfferedUpdate = Published(Setup) }, "0.2.0", "windows-setup", () => Task.FromResult<string?>(null), installer);
+            await checker.Install();
+            Assert.Null(installer.Launched);
+            Assert.Equal(UpdateStatus.InstallFailed, checker.Status);
+            Assert.IsType<InvalidDataException>(checker.Failure);
+            Assert.Empty(Directory.GetFiles(folder));
+            // La version reste proposée, par le navigateur cette fois.
+            Assert.NotNull(checker.Available);
+            Assert.False(checker.CanInstall);
+
+            // Plus long qu'annoncé, tronqué, ou sans empreinte à vérifier : refusé aussi.
+            await Assert.ThrowsAsync<InvalidDataException>(() => UpdateFile.Save(new MemoryStream([.. Setup, 0]), Published(Setup), folder));
+            await Assert.ThrowsAsync<InvalidDataException>(() => UpdateFile.Save(new MemoryStream(Setup[..^1]), Published(Setup), folder));
+            await Assert.ThrowsAsync<InvalidDataException>(() => UpdateFile.Save(new MemoryStream(Setup), Published(Setup) with { Sha256 = null }, folder));
+            Assert.Empty(Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>Un serveur qui se tait.</summary>
+    private sealed class Silence : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellation = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellation);
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task ADownloadThatStallsGivesUp()
+    {
+        var folder = Directory.CreateTempSubdirectory("bergamote-update-").FullName;
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => UpdateFile.Save(new Silence(), Published(Setup), folder, patience: TimeSpan.FromMilliseconds(50)));
+            Assert.Empty(Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WithoutAFingerprintTheBrowserDoesIt()
+    {
+        var installer = new Installer((_, _) => throw new InvalidOperationException());
+        var update = new AppUpdate("0.3.0", Page + "latest");
+        Assert.False(new UpdateChecker(new Memory { OfferedUpdate = update }, "0.2.0", "windows-setup", () => Task.FromResult<string?>(null), installer).CanInstall);
+        Assert.False(new UpdateChecker(new Memory { OfferedUpdate = Published(Setup) }, "0.2.0", "windows-portable", () => Task.FromResult<string?>(null)).CanInstall);
+    }
+
     [Fact]
     public void AnAddressFromElsewhereIsNeverOffered()
     {

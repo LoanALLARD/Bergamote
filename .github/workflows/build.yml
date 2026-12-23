@@ -63,6 +63,12 @@ jobs:
         run: |
           .github/scripts/run.sh dotnet build windows/Bergamote.DragSource -c Release
           .github/scripts/run.sh pwsh -NoProfile -File windows/scripts/smoke-test.ps1
+      # The same app under a later version number: the installer test updates to it in one click.
+      - name: Publish a later version to update to
+        run: >-
+          .github/scripts/run.sh dotnet publish windows/Bergamote.Windows -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:Version=9.9.9 -o windows/publish-next
       - name: Build the installer
         shell: pwsh
         run: |
@@ -70,13 +76,15 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           [xml]$props = Get-Content windows/Directory.Build.props
           $version = $props.Project.PropertyGroup.Version
-          $output = & $iscc "/DAppVersion=$version" windows\installer\Bergamote.iss 2>&1
-          $output | Select-Object -Last 15 | Write-Host
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host ("::error title=Inno Setup::" + (($output | Select-Object -Last 25) -join "%0A"))
-            exit 1
+          foreach ($build in @(@($version, "..\publish"), @("9.9.9", "..\publish-next"))) {
+            $output = & $iscc "/DAppVersion=$($build[0])" "/DPublishDir=$($build[1])" windows\installer\Bergamote.iss 2>&1
+            $output | Select-Object -Last 15 | Write-Host
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host ("::error title=Inno Setup::" + (($output | Select-Object -Last 25) -join "%0A"))
+              exit 1
+            }
           }
-      - name: Install, start and uninstall
+      - name: Install, start, update in one click and uninstall
         run: .github/scripts/run.sh pwsh -NoProfile -File windows/scripts/installer-test.ps1
       - uses: actions/upload-artifact@v4
         with:

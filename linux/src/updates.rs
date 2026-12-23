@@ -124,7 +124,7 @@ mod tests {
         assert!(Updates::new("0.1.0", Package::LinuxDeb, &settings).available().is_some());
         assert!(Updates::new("0.2.0", Package::LinuxDeb, &settings).available().is_none());
         // Une adresse d'ailleurs, glissée dans les réglages, n'est jamais proposée.
-        settings.offered_update = Some(Release { version: "9.0.0".into(), url: "https://example.com/bergamote.deb".into() });
+        settings.offered_update = Some(Release { version: "9.0.0".into(), url: "https://example.com/bergamote.deb".into(), ..Release::default() });
         assert!(Updates::new("0.1.0", Package::LinuxDeb, &settings).available().is_none());
     }
 

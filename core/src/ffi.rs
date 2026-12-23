@@ -380,8 +380,8 @@ pub extern "C" fn bgm_update_endpoint() -> *const c_char {
     ENDPOINT.get_or_init(|| CString::new(update::ENDPOINT).unwrap_or_default()).as_ptr()
 }
 
-/// Lit la réponse de GitHub : `{"version":"0.2.0","url":"https://…"}`, ou NULL si elle est
-/// illisible. `package` : `mac-dmg`, `windows-setup`, `windows-portable`, `linux-deb` ou
+/// Lit la réponse de GitHub : `{"version":"0.2.0","url":"https://…","sha256":"…","size":123}`
+/// (empreinte et taille seulement si `url` mène à un fichier), ou NULL si elle est illisible. `package` : `mac-dmg`, `windows-setup`, `windows-portable`, `linux-deb` ou
 /// `linux-archive`, le fichier qui convient à l'installation en place.
 #[no_mangle]
 pub unsafe extern "C" fn bgm_update_read(answer: *const c_char, package: *const c_char) -> *mut c_char {

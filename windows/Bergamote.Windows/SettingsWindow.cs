@@ -25,7 +25,8 @@ internal sealed class SettingsWindow : Window
     /// <summary>La langue a changé : la fenêtre est à reconstruire.</summary>
     public event Action? LanguageChanged;
 
-    public SettingsWindow(AppSettings settings, UpdateChecker updates)
+    /// <param name="update">Installe la version proposée, ou ouvre son téléchargement.</param>
+    public SettingsWindow(AppSettings settings, UpdateChecker updates, Action update)
     {
         this.settings = settings;
         this.updates = updates;
@@ -92,7 +93,7 @@ internal sealed class SettingsWindow : Window
         panel.Children.Add(checkUpdates);
         updateButton.Click += async (_, _) =>
         {
-            if (updates.Available is not null) UpdateSource.Open(updates);
+            if (updates.Available is not null) update();
             else await updates.Check(DateTimeOffset.Now);
         };
         AutomationProperties.SetAutomationId(updateButton, "update");
@@ -156,11 +157,11 @@ internal sealed class SettingsWindow : Window
     private void RefreshUpdate()
     {
         updateStatus.Text = updates.StatusText;
-        updateButton.Content = updates.Available is { } update
-            ? AppLanguage.Text("update.action", ("version", update.Version))
+        updateButton.Content = updates.Available is { } offered
+            ? AppLanguage.Text("update.action", ("version", offered.Version))
             : AppLanguage.Text("settings.update_now");
-        updateButton.IsEnabled = updates.Status != UpdateStatus.Checking;
-        updateHelp.Text = AppLanguage.Text(updates.Available is null ? "settings.update_help" : "update.help");
+        updateButton.IsEnabled = !updates.IsBusy;
+        updateHelp.Text = AppLanguage.Text(updates.Available is null ? "settings.update_help" : updates.CanInstall ? "update.help_install" : "update.help");
     }
 
     private void RefreshConflict() =>

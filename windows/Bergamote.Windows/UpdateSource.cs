@@ -6,8 +6,9 @@ using Bergamote.Core;
 namespace Bergamote.Desktop;
 
 /// <summary>
-/// La seule connexion de l'app : demander à GitHub le numéro de la dernière version. Rien n'est
-/// envoyé sur l'utilisateur ni sur ses fichiers.
+/// Demande à GitHub le numéro de la dernière version. Rien n'est envoyé sur l'utilisateur ni sur ses
+/// fichiers. L'app ne se connecte autrement que pour télécharger une mise à jour, sur un clic
+/// (<see cref="UpdateInstaller"/>).
 /// </summary>
 internal static class UpdateSource
 {

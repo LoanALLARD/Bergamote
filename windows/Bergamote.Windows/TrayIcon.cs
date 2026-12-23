@@ -25,11 +25,11 @@ internal sealed class TrayIcon : IDisposable
     private string? lastResult;
     private readonly Drawing.Icon image;
 
-    public TrayIcon(AppSettings settings, WheelController controller, UpdateChecker updates, Action openSettings, Action quit)
+    public TrayIcon(AppSettings settings, WheelController controller, UpdateChecker updates, Action update, Action openSettings, Action quit)
     {
         this.settings = settings;
         this.updates = updates;
-        updateItem.Click += (_, _) => UpdateSource.Open(updates);
+        updateItem.Click += (_, _) => update();
         enabledItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = settings.Enabled };
         settingsItem.Click += (_, _) => openSettings();
         quitItem.Click += (_, _) => quit();
@@ -79,6 +79,9 @@ internal sealed class TrayIcon : IDisposable
             ("convert", GlobalInput.Name(settings.ConversionKey)), ("tools", GlobalInput.Name(settings.ToolsKey))),
         Forms.ToolTipIcon.None);
 
+    /// <summary>Une bulle au-dessus de l'icône : l'app n'a pas d'autre endroit pour prévenir.</summary>
+    public void Notify(string title, string message) => icon.ShowBalloonTip(5000, title, message, Forms.ToolTipIcon.None);
+
     /// <summary>Remet le menu à jour : réglages, dernier résultat, langue.</summary>
     private void Refresh()
     {
@@ -90,7 +93,10 @@ internal sealed class TrayIcon : IDisposable
         resultItem.Text = AppLanguage.Text("menu.last_result", ("result", lastResult ?? ""));
         resultItem.Visible = lastResult is not null;
         updateItem.Visible = updates.Available is not null;
-        updateItem.Text = AppLanguage.Text("update.action", ("version", updates.Available?.Version ?? ""));
+        // Pendant l'installation, la ligne dit où elle en est.
+        var installing = updates.Status is UpdateStatus.Downloading or UpdateStatus.Installing;
+        updateItem.Enabled = !installing;
+        updateItem.Text = installing ? updates.StatusText : AppLanguage.Text("update.action", ("version", updates.Available?.Version ?? ""));
         settingsItem.Text = AppLanguage.Text("menu.settings");
         quitItem.Text = AppLanguage.Text("menu.quit");
     }

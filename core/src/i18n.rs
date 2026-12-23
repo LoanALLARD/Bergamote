@@ -188,6 +188,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("update.up_to_date", "Version {version} : à jour", "Version {version}: up to date"),
     ("update.failed", "Vérification impossible : GitHub ne répond pas", "Could not check: no answer from GitHub"),
     ("update.action", "Mettre à jour vers {version}", "Update to {version}"),
+    ("update.downloading", "Téléchargement de la version {version} : {percent}\u{202f}%", "Downloading version {version}: {percent}%"),
+    ("update.installing", "Installation de la version {version}…", "Installing version {version}…"),
+    ("update.download_failed", "Échec de la mise à jour : le bouton ouvre maintenant votre navigateur", "Update failed: the button now opens your browser"),
+    ("update.help_install", "Bergamote télécharge la nouvelle version, l'installe et redémarre. Vos réglages sont gardés.", "Bergamote downloads the new version, installs it and restarts. Your settings are kept."),
+    ("update.done", "Bergamote est à jour", "Bergamote is up to date"),
+    ("update.done_body", "La version {version} est installée et prête.", "Version {version} is installed and ready."),
     ("update.help", "Le fichier se télécharge dans votre navigateur : installez-le, puis relancez Bergamote.", "The file downloads in your browser: install it, then start Bergamote again."),
     ("update.help_mac", "Le fichier se télécharge dans votre navigateur. Quittez Bergamote, puis glissez la nouvelle version dans Applications.", "The file downloads in your browser. Quit Bergamote, then drag the new version onto Applications."),
     // Dossiers autorisés (Mac, sandbox)

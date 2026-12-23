@@ -85,7 +85,8 @@ char *bgm_files_summary(const char *extensions_json, int64_t total_bytes);
 
 /* Mises à jour (core/src/update.rs). Le cœur ne se connecte à rien : l'app interroge
  * bgm_update_endpoint (chaîne statique) et lui confie la réponse.
- * bgm_update_read : {"version":"0.2.0","url":"https://…"}, NULL si la réponse est illisible.
+ * bgm_update_read : {"version":"0.2.0","url":"https://…","sha256":"…","size":123}, NULL si la
+ *   réponse est illisible. sha256 et size manquent quand url est une page et non un fichier.
  *   package : "mac-dmg", "windows-setup", "windows-portable", "linux-deb", "linux-archive".
  * bgm_update_offered : version plus récente que current, à une adresse de Bergamote.
  * bgm_update_due : une vérification par jour ; dates en secondes depuis 1970, 0 pour jamais. */

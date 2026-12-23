@@ -52,11 +52,22 @@ impl Package {
 }
 
 /// Une version publiée et l'adresse où la télécharger.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     /// Sans le « v » : `0.2.0`.
     pub version: String,
     pub url: String,
+    /// Empreinte du fichier, en hexadécimal : une app qui le télécharge elle-même ne l'exécute
+    /// que s'il y correspond. Absente quand `url` est une page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Taille du fichier en octets ; 0 si elle est inconnue.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub size: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Deserialize)]
@@ -70,6 +81,11 @@ struct Answer {
 struct Asset {
     name: String,
     browser_download_url: String,
+    /// `sha256:…`
+    #[serde(default)]
+    digest: Option<String>,
+    #[serde(default)]
+    size: u64,
 }
 
 /// Lit la réponse de GitHub. L'adresse est celle du fichier `package`, ou la page de la version
@@ -82,12 +98,17 @@ fn read_for(answer: &str, package: Package, architecture: &str) -> Option<Releas
     let answer: Answer = serde_json::from_str(answer).ok()?;
     let (major, minor, patch) = numbers(&answer.tag_name)?;
     let suffix = package.suffix(architecture);
-    let url = answer
-        .assets
-        .into_iter()
-        .find(|asset| asset.name.ends_with(&suffix) && is_trusted(&asset.browser_download_url))
-        .map_or_else(|| format!("{DOWNLOADS}latest"), |asset| asset.browser_download_url);
-    Some(Release { version: format!("{major}.{minor}.{patch}"), url })
+    let version = format!("{major}.{minor}.{patch}");
+    let file = answer.assets.into_iter().find(|asset| asset.name.ends_with(&suffix) && is_trusted(&asset.browser_download_url));
+    Some(match file {
+        Some(asset) => Release { version, url: asset.browser_download_url, sha256: asset.digest.as_deref().and_then(sha256), size: asset.size },
+        None => Release { version, url: format!("{DOWNLOADS}latest"), ..Release::default() },
+    })
+}
+
+/// L'empreinte annoncée par GitHub (`sha256:…`), si elle est bien formée.
+fn sha256(digest: &str) -> Option<String> {
+    digest.strip_prefix("sha256:").filter(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).map(str::to_ascii_lowercase)
 }
 
 /// Faut-il proposer cette version ? Seulement si elle est plus récente que la version en place et
@@ -165,6 +186,26 @@ mod tests {
             assert!(Package::from_code(code).is_some(), "{code}");
         }
         assert_eq!(Package::from_code("zip"), None);
+    }
+
+    #[test]
+    fn the_fingerprint_of_the_file_comes_along() {
+        let hash = "0123456789abcdef".repeat(4);
+        let with = |digest: &str| {
+            let url = format!("{DOWNLOADS}download/v0.3.0/Bergamote-0.3.0-windows-x64-setup.exe");
+            let answer = format!(
+                r#"{{"tag_name":"v0.3.0","assets":[{{"name":"Bergamote-0.3.0-windows-x64-setup.exe","size":75385298,"digest":{digest},"browser_download_url":"{url}"}}]}}"#
+            );
+            read(&answer, Package::WindowsSetup).unwrap()
+        };
+        let release = with(&format!(r#""sha256:{}""#, hash.to_uppercase()));
+        assert_eq!((release.sha256.as_deref(), release.size), (Some(hash.as_str()), 75_385_298));
+        for wrong in ["null", r#""sha256:abcd""#, r#""sha512:0123""#, &format!(r#""sha256:{}""#, "z".repeat(64))] {
+            assert_eq!(with(wrong).sha256, None, "{wrong}");
+        }
+        // Une page n'a pas d'empreinte : il n'y a rien à télécharger soi-même.
+        assert_eq!(read(&answer("v0.3.0"), Package::MacDiskImage).unwrap().sha256, None);
+        assert_eq!(serde_json::to_string(&Release { version: "0.3.0".into(), url: "u".into(), ..Release::default() }).unwrap(), r#"{"version":"0.3.0","url":"u"}"#);
     }
 
     #[test]
