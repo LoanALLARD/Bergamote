@@ -77,7 +77,7 @@ Videos:
   the bitrates, then checked on the encoded file, since encoders do not always hold the bitrate.
 - The Windows encoder needs a few seconds to settle: on a clip under 15 seconds, a file more than 15 %
   over the bitrate is encoded again with the bitrate corrected in proportion, twice at most. Its first
-  frames keep a floor all the same: 1.5 seconds of 720p cost about 3.6 Mbit/s for 2.6 asked. Measured on
+  frames keep a floor all the same: 1.5 seconds of 720p cost about 3.8 Mbit/s for 2.6 asked. Measured on
   a runner, the bitrate is held within 15 % from 4.5 seconds on, and within 5 % from 12.
 - Rotation is applied to the pixels, HDR (HLG, PQ) becomes BT.709 on the Mac and on Linux, the frame
   rate is kept, and no metadata is copied. Only the first video track and the first enabled sound track are kept.

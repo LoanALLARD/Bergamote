@@ -56,38 +56,25 @@ internal static class VideoCompressor
         var plan = VideoPlan.For(width, height, rate, clip.OriginalDuration.TotalSeconds, new FileInfo(path).Length, clip.EmbeddedAudioTracks.Count > 0, level);
         if (plan is not { } target) return false;
 
-        var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD720p);
-        profile.Video.Width = (uint)target.Width;
-        profile.Video.Height = (uint)target.Height;
-        profile.Video.Bitrate = (uint)target.VideoBitrate;
-        profile.Video.ProfileId = H264ProfileIds.High;
-        profile.Video.FrameRate.Numerator = (uint)Math.Round((rate > 0 ? rate : 30) * 1000);
-        profile.Video.FrameRate.Denominator = 1000;
-        profile.Audio = target.AudioBitrate > 0 ? AudioEncodingProperties.CreateAac(48_000, 2, (uint)target.AudioBitrate) : null;
-
-        // Une composition d'un seul plan : Windows y applique la rotation, la mise à l'échelle et les couleurs.
-        var composition = new MediaComposition();
-        composition.Clips.Add(clip);
-        var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(output)!);
-        var destination = await folder.CreateFileAsync(Path.GetFileName(output), CreationCollisionOption.ReplaceExisting);
         try
         {
             // Un clip très court peut demander un second essai, à un débit corrigé : il est vite refait.
+            var asked = target.VideoBitrate;
+            // Un second essai ne fait pas reculer l'avancement déjà annoncé.
+            var furthest = 0.0;
+            void Forward(double fraction)
+            {
+                if (fraction <= furthest) return;
+                furthest = fraction;
+                progress(fraction);
+            }
             for (var attempt = 1; ; attempt++)
             {
-                var reason = await composition.RenderToFileAsync(destination, MediaTrimmingPreference.Precise, profile)
-                    .AsTask(cancellation, new Reports(percent => progress(percent / 100)));
-                cancellation.ThrowIfCancellationRequested();
-                if (reason != TranscodeFailureReason.None)
-                {
-                    ErrorLog.Write($"Video: {reason} for {Path.GetExtension(path)}");
-                    throw reason == TranscodeFailureReason.CodecNotFound
-                        ? Unreadable(path)
-                        : new ConversionException(AppLanguage.Text("error.write_failed", ("name", Path.GetFileName(path))));
-                }
-                var asked = (int)profile.Video.Bitrate;
-                if (attempt == 3 || target.Corrected(asked, new FileInfo(output).Length, clip.OriginalDuration.TotalSeconds) is not { } corrected) return true;
-                profile.Video.Bitrate = (uint)corrected;
+                await Encode(path, output, target, asked, rate > 0 ? rate : 30, Forward, cancellation);
+                var bytes = new FileInfo(output).Length;
+                DebugLog.Write($"video: attempt {attempt}, asked {asked / 1000} kbit/s, got {bytes} bytes for {clip.OriginalDuration.TotalSeconds:F1} s");
+                if (attempt == 3 || target.Corrected(asked, bytes, clip.OriginalDuration.TotalSeconds) is not { } corrected) return true;
+                asked = corrected;
             }
         }
         catch (COMException error)
@@ -95,6 +82,36 @@ internal static class VideoCompressor
             ErrorLog.Write(error);
             throw Unreadable(path);
         }
+    }
+
+    /// <summary>
+    /// Encode la vidéo à ce débit d'image. Tout est recréé à chaque appel : une composition déjà
+    /// encodée ignore un profil modifié et redonne le même fichier.
+    /// </summary>
+    private static async Task Encode(string path, string output, VideoPlan target, int bitrate, double rate, Action<double> progress, CancellationToken cancellation)
+    {
+        var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD720p);
+        profile.Video.Width = (uint)target.Width;
+        profile.Video.Height = (uint)target.Height;
+        profile.Video.Bitrate = (uint)bitrate;
+        profile.Video.ProfileId = H264ProfileIds.High;
+        profile.Video.FrameRate.Numerator = (uint)Math.Round(rate * 1000);
+        profile.Video.FrameRate.Denominator = 1000;
+        profile.Audio = target.AudioBitrate > 0 ? AudioEncodingProperties.CreateAac(48_000, 2, (uint)target.AudioBitrate) : null;
+
+        // Une composition d'un seul plan : Windows y applique la rotation, la mise à l'échelle et les couleurs.
+        var composition = new MediaComposition();
+        composition.Clips.Add(await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(path)));
+        var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(output)!);
+        var destination = await folder.CreateFileAsync(Path.GetFileName(output), CreationCollisionOption.ReplaceExisting);
+        var reason = await composition.RenderToFileAsync(destination, MediaTrimmingPreference.Precise, profile)
+            .AsTask(cancellation, new Reports(percent => progress(percent / 100)));
+        cancellation.ThrowIfCancellationRequested();
+        if (reason == TranscodeFailureReason.None) return;
+        ErrorLog.Write($"Video: {reason} for {Path.GetExtension(path)}");
+        throw reason == TranscodeFailureReason.CodecNotFound
+            ? Unreadable(path)
+            : new ConversionException(AppLanguage.Text("error.write_failed", ("name", Path.GetFileName(path))));
     }
 
     private static ConversionException Unreadable(string path) =>
